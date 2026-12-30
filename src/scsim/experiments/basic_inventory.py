@@ -1,5 +1,3 @@
-from importlib import import_module
-from importlib.metadata import version
 import SupplyNetPy.Components as scm
 
 def run_sim():
