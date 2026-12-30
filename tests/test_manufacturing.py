@@ -15,7 +15,15 @@ def test_manufacturing():
     finished_stock = sum(
         network["nodes"][site].inventory.level for site in ("F1", "R1")
     )
-    assert finished_stock >= 0
+    assert network["nodes"]["F1"].inventory.level == 40
+    assert network["nodes"]["R1"].inventory.level == 20
+
+    assert network["available_inv"] == 2060
+    assert network["demand_by_site"] == [17, 460]
+    assert network["fulfillment_received_by_site"] == [14, 380]
+
+    assert network["inventory_waste"] == 0
+    assert network["shortage"] == [0, 0]
 
 
 def test_manufacturing_repeatability():
