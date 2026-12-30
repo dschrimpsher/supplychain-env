@@ -2,7 +2,7 @@
 
 ## Status — 2026-12-29
 
-Initial repository scaffold. No simulation dynamics or performance benchmarks have been validated yet.
+Initial repository scaffold. Installation and smoke test passed on Linux with Python 3.12.3, SupplyNetPy 0.5.1 and pytest 9.2.0. No simulation dynamics or performance benchmarks have been validated yet.
 
 ## Scope and decisions
 
@@ -11,11 +11,11 @@ Initial repository scaffold. No simulation dynamics or performance benchmarks ha
 - Keep backend-specific APIs behind a future adapter.
 - Use configuration-driven networks and reproducible experiments.
 - Keep unpublished research and empirical data out of this public repository.
-- No license selected yet. Dependency versions will be locked after compatibility testing.
+- No license selected yet. SupplyNetPy and pytest are pinned to the verified versions; remaining dependencies and transitive versions are not locked yet.
 
 ## Roadmap
 
-- [ ] Install dependencies in a clean Python environment and run smoke test.
+- [x] Install dependencies in a clean Python environment and run smoke test.
 - [ ] Reproduce a documented SupplyNetPy manufacturing example.
 - [ ] Validate material conservation, cost accounting and deterministic replay.
 - [ ] Implement configuration loading and a backend adapter.
