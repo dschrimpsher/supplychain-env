@@ -2,10 +2,7 @@ from importlib import import_module
 from importlib.metadata import version
 import SupplyNetPy.Components as scm
 
-def main():
-    import_module("SupplyNetPy")
-    print(f"SupplyNetPy {version('supplynetpy')} imported successfully.")
-
+def run_sim():
     supplier = {
         "ID": "S1",
         "name": "Supplier",
@@ -53,9 +50,5 @@ def main():
         logging=True,
     )
 
+    return network
 
-
-
-
-if __name__ == "__main__":
-    main()
