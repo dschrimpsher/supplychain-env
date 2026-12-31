@@ -57,6 +57,7 @@ class ExperimentResult:
     pairs: list
     paired_summary: list
     manifest: dict
+    schedules: list
 
 
 def _seeds(definition):
@@ -108,12 +109,14 @@ def load_experiment(path):
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
     fields(definition, ("schema_version", "name", "baseline", "scenarios"),
-           "experiment", ("seeds", "replications", "seed_start"))
+           "experiment", ("seeds", "replications", "seed_start", "require_matched_disruptions"))
     if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
         raise ConfigError("Unsupported experiment schema_version; expected 1")
     for key in ("name", "baseline"):
         if not isinstance(definition[key], str) or not definition[key].strip():
             raise ConfigError(f"experiment.{key}: expected nonempty string")
+    if type(definition.get("require_matched_disruptions", False)) is not bool:
+        raise ConfigError("require_matched_disruptions: expected boolean")
     paths = definition["scenarios"]
     if not isinstance(paths, list) or len(paths) < 2 or any(
             not isinstance(p, str) or not p.strip() for p in paths):
@@ -226,6 +229,8 @@ def _manifest(experiment):
         "difference_direction": "scenario minus baseline",
         "fill_rate": "100 * customer units fulfilled / customer units demanded for each replication",
         "demand_fingerprint": "SHA-256 of final per-demand placed counts and demand stream digests",
+        "disruption_fingerprint": "SHA-256 of canonical effective outage windows",
+        "require_matched_disruptions": experiment.definition.get("require_matched_disruptions", False),
         "native_metrics": "SupplyNetPy aggregates; internal transfers and different SKUs may be included",
     }
 
@@ -235,7 +240,7 @@ def run_experiment(experiment):
     _validate_cases(experiment.definition, experiment.cases)
     baseline = experiment.definition["baseline"]
     names = [scenario.definition["name"] for _, scenario in experiment.cases]
-    runs, pairs = [], []
+    runs, pairs, schedules = [], [], []
     for seed in experiment.seeds:
         block = {}
         for _, scenario in experiment.cases:
@@ -244,8 +249,13 @@ def run_experiment(experiment):
             case["simulation"]["seed"] = seed
             result = run_scenario(Scenario(case, scenario.network))
             name = case["name"]
+            realized = result["scenario_disruptions"]
+            fingerprint = _sha(realized["windows"])
             row = {"scenario": name, "seed": seed, "demand_fingerprint": _demand_fingerprint(result),
-                   **_metrics(result)}
+                   "disruption_fingerprint": fingerprint,
+                   "outage_windows": len(realized["windows"]), **_metrics(result)}
+            schedules.append({"scenario": name, "seed": seed, "disruption_fingerprint": fingerprint,
+                              **realized})
             block[name] = row
             runs.append(row)
         control = block[baseline]
@@ -255,7 +265,11 @@ def run_experiment(experiment):
             row = block[name]
             if row["demand_fingerprint"] != control["demand_fingerprint"]:
                 raise ConfigError(f"Unmatched customer demand at seed {seed}: {name} vs {baseline}")
-            paired = {"scenario": name, "baseline": baseline, "seed": seed}
+            matched_disruptions = row["disruption_fingerprint"] == control["disruption_fingerprint"]
+            if experiment.definition.get("require_matched_disruptions", False) and not matched_disruptions:
+                raise ConfigError(f"Unmatched disruptions at seed {seed}: {name} vs {baseline}")
+            paired = {"scenario": name, "baseline": baseline, "seed": seed,
+                      "matched_disruptions": matched_disruptions}
             for key in METRICS:
                 paired[key] = (row[key] - control[key]
                                if row[key] is not None and control[key] is not None else None)
@@ -270,7 +284,7 @@ def run_experiment(experiment):
          **summarize([row[key] for row in pairs if row["scenario"] == name])}
         for name in names if name != baseline for key in METRICS
     ]
-    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment))
+    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment), schedules)
 
 
 def write_results(result, output_dir):
@@ -278,9 +292,9 @@ def write_results(result, output_dir):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=False)
     tables = {
-        "runs.csv": (result.runs, ("scenario", "seed", "demand_fingerprint", *METRICS)),
+        "runs.csv": (result.runs, ("scenario", "seed", "demand_fingerprint", "disruption_fingerprint", "outage_windows", *METRICS)),
         "summary.csv": (result.summary, ("scenario", "metric", *SUMMARY_FIELDS)),
-        "pairs.csv": (result.pairs, ("scenario", "baseline", "seed", *METRICS)),
+        "pairs.csv": (result.pairs, ("scenario", "baseline", "seed", "matched_disruptions", *METRICS)),
         "paired_summary.csv": (result.paired_summary,
                                ("scenario", "baseline", "metric", *SUMMARY_FIELDS)),
     }
@@ -289,6 +303,9 @@ def write_results(result, output_dir):
             writer = csv.DictWriter(stream, fieldnames=columns)
             writer.writeheader()
             writer.writerows(rows)
+    with (output_dir / "disruptions.jsonl").open("w", encoding="utf-8") as stream:
+        for schedule in result.schedules:
+            stream.write(json.dumps(schedule, allow_nan=False) + "\n")
     # Write manifest last, so its presence indicates the CSVs were exported.
     (output_dir / "manifest.json").write_text(
         json.dumps(result.manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8")

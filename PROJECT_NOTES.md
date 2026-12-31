@@ -5,10 +5,10 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 133 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 148 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Next: stochastic production/disruption semantics, independent metrics, and external decision controls.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Next: independent metrics, stochastic production times, and external decision controls.
 - Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks, empirically calibrated study, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -310,6 +310,19 @@ These intervals use sample SD and Student t critical values rounded upward; wher
 
 Independent suite: 133 passed, including 17 new tests for configuration validation, matched demand and mismatches, replay, per-pair differences, statistical edge cases and exports. Workstation rerun with the editable fork remains pending. No SupplyNetPy source changes; sequential execution, stochastic disruptions and scaling benchmarks remain outstanding.
 
+### Recurring stochastic disruptions (2026-12-31)
+
+Added [disruption_models.py](src/scsim/disruption_models.py), optional scenario `disruption_models`, and [recurring paired experiment](configs/experiments/recurring_disruptions_paired.yaml). Each named model alternates independent sampled uptime and recovery durations, starting up at time zero. One model can affect several nodes/links/facilities concurrently (common-cause failure); separate IDs have independent stable streams. This is an exogenous alternating renewal model, not a demand- or policy-dependent hazard. Exponential uptime means constant hazard while the model is up. Models are realized before building the event environment. Generated episodes retain original drawn durations and horizon-clipped endpoints; overlapping or touching windows (including explicit outages) are unioned per native target. Explicit-only validation is preserved. The backend remains unchanged; outage severity is binary, not partial capacity loss or destruction, and in-progress native flows may continue.
+
+`realize_disruptions` produces an auditable schedule; `materialize_scenario` converts it to explicit replay windows. The scenario CLI supports `--realize-only`. Experiments export per-run episode/window JSONL and effective schedule hashes; `require_matched_disruptions: true` rejects pairs with unequal effective schedules for later policy comparisons. The default remains false for deliberately disrupted versus undisrupted comparisons. Demand fingerprints must still match.
+
+Independent validation against published 0.5.1: 148 passing tests, including 15 additions for recurrence, horizon clipping, facility/link targets, common-cause unions, stream independence, replay and experiment exports. The 30-seed example executed 60 runs with identical customer demand within each pair and 104 generated episodes across disrupted runs. Mean customer fill rate: 99.05% control, 98.10% disrupted; paired difference -0.94 pp (nominal 95% CI -1.63 to -0.26 pp). Parameters are synthetic, not inferred from Ann's empirical data. Workstation editable-fork rerun pending. Partial capacity, stochastic production, conditional hazards, explicit repair actions, and scaling remain open.
+
+```bash
+python -m scsim.experiment_config configs/experiments/recurring_disruptions_paired.yaml --output results/recurring_disruptions_paired
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -351,7 +364,8 @@ These are observations or open engineering questions, not established defects un
 - [x] Support intermediate-product warehousing and distinct stocked SKUs within grouped physical facilities.
 - [ ] Model pooled storage, labor/transport capacity and other cross-SKU interactions where required; validate deeper industrial networks.
 - [x] Implement seeded stochastic demand/lead-time distributions and verify independent stream replay.
-- [ ] Extend stochastic inputs to manufacturing/extraction times and disruption schedules.
+- [x] Extend stochastic inputs to recurring disruption schedules, including common-cause events and explicit replay.
+- [ ] Extend stochastic inputs to manufacturing/extraction times and partial capacity or conditional failure semantics.
 - [x] Implement a replication runner for paired scenarios and uncertainty summaries.
 - [ ] Model candidate supplier qualification/activation and deactivation as auditable, authorized decisions; distinguish these from automatic failover.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
@@ -385,5 +399,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Implemented independent seeded demand/transport streams, distribution validation and paired stochastic reference scenarios; 116 tests passed independently. |
 
 | 2026-12-31 | Added experiment YAML, paired replications, uncertainty/CSV exports and reproducibility manifest. Verified 60 runs/30 matched pairs and 133 passing tests independently. |
+
+| 2026-12-31 | Implemented seeded recurring and grouped disruptions, pre-realized schedules, explicit replay, paired schedule checks and outage audit export; 148 tests passed and 30-pair example completed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

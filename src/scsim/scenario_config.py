@@ -11,6 +11,7 @@ import simpy
 import yaml
 import SupplyNetPy.Components as scm
 
+from scsim.disruption_models import realize, schedule_map, validate_models
 from scsim.network_config import (
     ConfigError, SUMMARY_KEYS, UniqueLoader, build_network, fields,
     load_config, number, validate, validate_seed,
@@ -27,7 +28,7 @@ class Scenario:
 
 def _validate(definition, network):
     fields(definition, ("schema_version", "name", "network", "simulation"),
-           "scenario", ("disruptions", "checkpoints"))
+           "scenario", ("disruptions", "checkpoints", "disruption_models"))
     if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
         raise ConfigError("Unsupported scenario schema_version; expected 1")
     for key in ("name", "network"):
@@ -71,6 +72,8 @@ def _validate(definition, network):
         for (start, duration), (next_start, _) in zip(windows, windows[1:]):
             if start + duration >= next_start:
                 raise ConfigError(f"disruption: overlapping or touching windows for {target}")
+
+    validate_models(definition.get("disruption_models", []), targets, facilities)
 
     checkpoints = definition.get("checkpoints", {})
     if not isinstance(checkpoints, dict):
@@ -124,9 +127,29 @@ def _timing(env, windows):
     return delay, recovery
 
 
+def realize_disruptions(scenario):
+    """Resolve all outages independently of the simulator and decision policy."""
+    _validate(scenario.definition, scenario.network)
+    definition = scenario.definition
+    facilities = {item["id"]: item["members"] for item in scenario.network.get("facilities", [])}
+    seed = definition["simulation"].get("seed", scenario.network["simulation"].get("seed"))
+    return realize(definition.get("disruption_models", []), definition.get("disruptions", []),
+                   facilities, definition["simulation"]["duration"], seed)
+
+
+def materialize_scenario(scenario):
+    """Return a scenario with only explicit native target outages for replay."""
+    realized = realize_disruptions(scenario)
+    definition = deepcopy(scenario.definition)
+    definition.pop("disruption_models", None)
+    definition["disruptions"] = realized["windows"]
+    return Scenario(definition, deepcopy(scenario.network))
+
+
 def build_scenario(scenario):
-    """Construct a fresh native network with explicit non-destructive outages."""
-    schedules = _validate(scenario.definition, scenario.network)
+    """Construct a fresh native network with pre-realized non-destructive outages."""
+    realized = realize_disruptions(scenario)
+    schedules = schedule_map(realized["windows"])
     env = simpy.Environment()
     options = {"node": {}, "link": {}}
     for (kind, target), windows in schedules.items():
@@ -135,9 +158,11 @@ def build_scenario(scenario):
             f"{kind}_disrupt_time": delay,
             f"{kind}_recovery_time": recovery,
         }
-    return build_network(scenario.network, env=env,
+    network = build_network(scenario.network, env=env,
                          node_options=options["node"], link_options=options["link"],
                          seed=scenario.definition["simulation"].get("seed"))
+    network["scenario_disruptions"] = realized
+    return network
 
 
 def snapshot(network):
@@ -229,14 +254,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--realize-only", action="store_true", help="Print explicit replay scenario as JSON")
     args = parser.parse_args()
     try:
-        result = run_scenario(load_scenario(args.path), logging=args.trace)
+        scenario = load_scenario(args.path)
+        if args.realize_only:
+            replay = materialize_scenario(scenario).definition
+            replay["network"] = str((args.path.parent / replay["network"]).resolve())
+            print(json.dumps(replay, indent=2, allow_nan=False))
+            return
+        result = run_scenario(scenario, logging=args.trace)
     except (ConfigError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps({
         "name": result["scenario_name"],
         "seed": result["scenario_seed"],
+        "disruptions": result["scenario_disruptions"],
         "checkpoints": result["scenario_snapshots"],
     }, indent=2, allow_nan=False, default=lambda value: value.item()))
 

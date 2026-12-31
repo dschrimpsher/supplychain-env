@@ -195,7 +195,7 @@ simulation: {duration: 60, seed: 42}
 | exponential | mean |
 | empirical | values (nonempty list, equally likely sampling with replacement) |
 
-All values and bounds must be positive and finite, and ordered bounds/mode must be valid. Continuous quantity distributions generate fractional units; use discrete_uniform or integer empirical values for indivisible products. Empirical sampling accepts manually supplied data values, not a fitted distribution or an Excel import. Manufacturing/extraction durations and quantities remain constants in this version. Stochastic disruptions are not yet implemented.
+All values and bounds must be positive and finite, and ordered bounds/mode must be valid. Continuous quantity distributions generate fractional units; use discrete_uniform or integer empirical values for indivisible products. Empirical sampling accepts manually supplied data values, not a fitted distribution or an Excel import. Manufacturing/extraction durations and quantities remain constants in this version. Recurring stochastic disruptions use the same distributions, as described below.
 
 The adapter uses a fresh Python random.Random per entity/parameter with a stable SHA-256-derived seed (root seed, entity type, ID, field). Thus draws on a route do not consume the random numbers for customer demand, and changing the declaration order does not shift the RNG streams for existing IDs. Native constructor probes preview but do not consume the first simulated draw. The scenario seed overrides the network default. Every checkpoint records per-stream draw counts and SHA-256 sample-sequence digests; they help verify replay without retaining every draw. For formal reproducibility, record the Python, dependency and code versions; this does not promise cross-version bitwise identity. Per-link sequences are aligned by draw index, not business-order identity, so different policies may consume different numbers of transport draws. Demand streams remain paired when their parameters, IDs, horizon and seed are unchanged.
 
@@ -245,10 +245,11 @@ The output directory must be new; existing results are never overwritten. Output
 
 | File | Contents |
 |---|---|
-| `runs.csv` | One row per scenario and seed, including customer-demand fingerprint and metrics |
+| `runs.csv` | One row per scenario and seed, including customer-demand/disruption fingerprints, outage-window count and metrics |
 | `summary.csv` | Per-scenario metric summaries |
-| `pairs.csv` | One row per nonbaseline scenario and seed; metrics are scenario minus baseline |
+| `pairs.csv` | One row per nonbaseline scenario and seed; metrics are scenario minus baseline; also records whether outage schedules matched |
 | `paired_summary.csv` | Summary of the per-seed differences against the baseline |
+| `disruptions.jsonl` | One record per run: generated episodes, effective native outage windows, RNG digests and schedule fingerprint |
 | `manifest.json` | Effective seeds, input definitions and SHA-256 hashes, interpreter/dependency versions, Git revision/dirty status where detectable, and method definitions |
 
 The summaries report n, mean, sample standard deviation, extrema and nominal two-sided 95% Student t confidence intervals. The interval is computed on independent seed blocks (paired differences for comparisons), not on individual customer orders or checkpoints. For unlisted degrees of freedom, the runner uses the next lower tabulated t degrees of freedom, giving a slightly conservative critical value without an additional statistics dependency. Undefined metrics are omitted from their respective summaries; fewer than two observations leave the SD and interval blank. Fill rate is the mean of per-replication percentages, not a pooled ratio; paired differences in fill rate are percentage points. Intervals are unadjusted for multiple comparisons, not clipped to metric bounds, and assume independent replications and approximately normal sampling distributions of the means.
@@ -256,3 +257,42 @@ The summaries report n, mean, sample standard deviation, extrema and nominal two
 Example independent run (seeds 42–71, published SupplyNetPy 0.5.1): control mean customer fill rate 99.05%; disrupted mean 89.23%; paired mean difference -9.81 percentage points (95% CI -11.72 to -7.90). The outage reduced fulfillment by a mean of 118.27 units (95% CI for scenario-minus-control -141.58 to -94.95). All 30 pairs matched on customer-demand inputs. These are simulated synthetic results, not empirical estimates or evidence of the effect of governance policies.
 
 Native cost, revenue, lost-sales and backorder metrics retain SupplyNetPy's aggregation semantics and are explicitly prefixed `native_`. They should not be interpreted as independently reconciled consolidated accounts. For an editable backend, the manifest attempts to record the checkout revision and dirty state; a null value means it could not be determined. Record the editable fork revision manually if needed, and keep private calibrated inputs and outputs out of this public repository. Runs execute sequentially; a scaling benchmark remains future work.
+
+
+## Stochastic disruption models and replay
+
+A scenario may include `disruption_models` alongside its explicit `disruptions`. Each uniquely named model starts up at time zero, waits for a sampled uptime, then fails for a sampled duration; it repeats until the horizon. Both fields accept the same positive scalar/distribution syntax as demand and transportation.
+
+```yaml
+disruption_models:
+  - id: shared_material_B
+    targets: [{target_type: node, target: B1}]
+    uptime: {distribution: exponential, mean: 20}
+    duration: {distribution: triangular, low: 4, mode: 10, high: 20}
+  - id: regional_A
+    targets:
+      - {target_type: node, target: A1}
+      - {target_type: node, target: A2}
+    uptime: {distribution: exponential, mean: 45}
+    duration: {distribution: discrete_uniform, low: 3, high: 10}
+```
+
+Exponential uptime represents constant failure hazard while that model is up (mean 20 days, rather than a 20-day period or fixed annual probability). Multiple targets in a model fail together, modeling a common-cause shock. Targets can be nodes, links, or physical facilities. Distinct model IDs have independent uptime and duration streams; declaration order and unrelated model additions do not shift existing draws. Models are realized **before** the native simulation starts, independent of demand and controller actions. Overlapping/touching generated windows and explicit windows are unioned for each expanded native target; existing validation of explicit-only schedules remains unchanged. Episodes crossing the horizon are truncated and their original sampled duration remains recorded. More than 100,000 episodes per model are rejected to prevent accidental runaway schedules.
+
+Severity currently means complete native non-destructive outage, with duration and scope parametrized; partial capacity degradation, destruction, conditional failure hazards, and policy-driven repair are not implemented. Accepted orders/production may continue under native outage semantics. Scheduled downtime is not necessarily identical to native completed-outage statistics (a final recovery at the exclusive horizon is not processed).
+
+```bash
+python -m scsim.scenario_config configs/scenarios/stochastic_recurring_disruptions.yaml
+python -m scsim.experiment_config configs/experiments/recurring_disruptions_paired.yaml --output results/recurring_disruptions_paired
+```
+
+To replay the exact effective windows, materialize a configuration without stochastic disruption models (JSON is valid YAML; the network path is resolved to an absolute path):
+
+```bash
+python -m scsim.scenario_config configs/scenarios/stochastic_recurring_disruptions.yaml --realize-only > results/replay.yaml
+python -m scsim.scenario_config results/replay.yaml
+```
+
+Create the results directory first if needed. The Python equivalent is `materialize_scenario(load_scenario(path))`. For comparing decision policies exposed to identical failures, set `require_matched_disruptions: true` in the experiment YAML; the runner rejects pairs with different effective schedule fingerprints. Leave it false (default) when deliberately contrasting disrupted and undisrupted scenarios. The realized windows and episodes for each run are saved in `disruptions.jsonl`; use the recorded seed and input manifest to replay demand and other streams as well.
+
+Synthetic validation (30 matched seed blocks, 42–71): 104 generated episodes, control mean fill rate 99.05%, disrupted mean 98.10%; paired difference -0.94 percentage points (nominal 95% CI -1.63 to -0.26). This is a reproducibility demonstration, not calibrated failure probabilities or evidence about governance policies.

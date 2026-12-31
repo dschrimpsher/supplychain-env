@@ -1,0 +1,17 @@
+schema_version: 1
+name: stochastic_recurring_disruptions
+network: ../stochastic_reference.yaml
+simulation: {duration: 60, seed: 42}
+checkpoints: {day_15: 15, day_30: 30, day_45: 45, final: 60}
+# Synthetic, independent alternating up/down models; regional targets share each episode.
+disruption_models:
+  - id: shared_material_B
+    targets: [{target_type: node, target: B1}]
+    uptime: {distribution: exponential, mean: 20}
+    duration: {distribution: triangular, low: 4, mode: 10, high: 20}
+  - id: regional_A
+    targets:
+      - {target_type: node, target: A1}
+      - {target_type: node, target: A2}
+    uptime: {distribution: exponential, mean: 45}
+    duration: {distribution: discrete_uniform, low: 3, high: 10}
