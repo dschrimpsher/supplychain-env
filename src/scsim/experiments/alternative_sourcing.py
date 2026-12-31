@@ -14,7 +14,8 @@ SCENARIOS = {
 }
 
 
-def run_sim(scenario="a1_first", logging=False):
+def build_network(scenario="a1_first", *, node_overrides=None, link_overrides=None):
+    """Build a fresh network; optional per-ID settings support experiments."""
     reverse_links, reverse_costs = SCENARIOS[scenario]
 
     material_a = scm.RawMaterial(
@@ -82,11 +83,21 @@ def run_sim(scenario="a1_first", logging=False):
         "order_arrival_model": lambda: 1,
         "order_quantity_model": lambda: 5,
     }
-    network = scm.create_sc_net(
-        nodes=[*suppliers, factory, retailer],
+    nodes = [*suppliers, factory, retailer]
+    for descriptions, overrides in ((nodes, node_overrides), (links, link_overrides)):
+        if overrides:
+            by_id = {item["ID"]: item for item in descriptions}
+            for item_id, settings in overrides.items():
+                by_id[item_id].update(settings)
+    return scm.create_sc_net(
+        nodes=nodes,
         links=links,
         demands=[demand],
     )
+
+
+def run_sim(scenario="a1_first", logging=False):
+    network = build_network(scenario)
     return scm.simulate_sc_net(network, sim_time=20, logging=logging)
 
 
