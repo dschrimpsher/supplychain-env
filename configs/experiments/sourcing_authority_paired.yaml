@@ -1,0 +1,8 @@
+schema_version: 1
+name: sourcing_authority_paired
+baseline: sourcing_centralized
+seeds: [42]
+require_matched_disruptions: true
+scenarios:
+  - ../scenarios/sourcing_centralized.yaml
+  - ../scenarios/sourcing_delegated.yaml

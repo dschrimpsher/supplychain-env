@@ -249,6 +249,7 @@ The output directory must be new; existing results are never overwritten. Output
 | `summary.csv` | Per-scenario metric summaries |
 | `pairs.csv` | One row per nonbaseline scenario and seed; metrics are scenario minus baseline; also records whether outage schedules matched |
 | `paired_summary.csv` | Summary of the per-seed differences against the baseline |
+| `sourcing.jsonl` | Per-run accept/deny audit of sourcing decisions and final relationship states |
 | `disruptions.jsonl` | One record per run: generated episodes, effective native outage windows, RNG digests and schedule fingerprint |
 | `manifest.json` | Effective seeds, input definitions and SHA-256 hashes, interpreter/dependency versions, Git revision/dirty status where detectable, and method definitions |
 
@@ -296,3 +297,47 @@ python -m scsim.scenario_config results/replay.yaml
 Create the results directory first if needed. The Python equivalent is `materialize_scenario(load_scenario(path))`. For comparing decision policies exposed to identical failures, set `require_matched_disruptions: true` in the experiment YAML; the runner rejects pairs with different effective schedule fingerprints. Leave it false (default) when deliberately contrasting disrupted and undisrupted scenarios. The realized windows and episodes for each run are saved in `disruptions.jsonl`; use the recorded seed and input manifest to replay demand and other streams as well.
 
 Synthetic validation (30 matched seed blocks, 42–71): 104 generated episodes, control mean fill rate 99.05%, disrupted mean 98.10%; paired difference -0.94 percentage points (nominal 95% CI -1.63 to -0.26). This is a reproducibility demonstration, not calibrated failure probabilities or evidence about governance policies.
+
+
+## Governed supplier qualification and activation
+
+A candidate buyer–supplier relationship can exist in the physical topology yet remain unavailable for procurement. Governance is scoped to individual **link IDs** (one supplier may be active for one buyer but unqualified for another). A scenario's optional `sourcing` block declares managed relationships, initial states, authority by actor and relationship, and scripted requests.
+
+```yaml
+sourcing:
+  relationships: {LA2: unqualified}
+  authorities:
+    procurement: {LA2: [qualify, activate, deactivate, disqualify]}
+    local_planner: {LA2: [qualify, activate]}
+  actions:
+    - {at: 13, actor: local_planner, link: LA2, action: qualify}
+    - {at: 13, actor: local_planner, link: LA2, action: activate}
+```
+
+Allowed transitions:
+
+| Action | From | To |
+|---|---|---|
+| qualify | unqualified | qualified |
+| activate | qualified | active |
+| deactivate | active | qualified |
+| disqualify | qualified | unqualified |
+
+Every action requires explicit authority for the actor, link and action. Unknown actor, unmanaged relationship, unauthorized action, or invalid state transition is refused and logged, not silently applied. Qualification is an administrative state (not an empirical supplier certification assessment). Links not listed in `relationships` retain their ordinary eligible behavior and cannot be changed by the controller. Managed links are still physically constructed; activation enables **new** orders only if the native route and source are operational. Native outage recovery cannot change qualification or activation. Deactivation prevents new orders but does not cancel previously accepted orders, production or in-transit shipments. Activation wakes the native buyer's replenishment policy; it does not force an order or change its quantity. The adapter wraps each managed native link's `can_take_order` method before event execution, with no changes to SupplyNetPy itself.
+
+Requests execute in time order, preserving YAML order for ties. Time-zero requests are applied before native simulation events. Later requests run as ordinary SimPy events; their relative ordering with other simultaneous native events follows SimPy scheduling, and checkpoints at the same timestamp describe the state before those events. Actor identities are trusted simulation inputs, not an authentication/security boundary. An external caller can submit an action at a paused simulation boundary using `network["sourcing_controller"].apply(actor, link, action)` after `build_scenario`. State and audit copies are available through `snapshot()` and `audit`. Direct manipulation of native objects by trusted Python code is outside this authority layer. The external observation/step/action API, approval workflow delays, dynamic creation of new physical nodes/links, split purchasing, qualification criteria and external control of native order quantities are future work.
+
+```bash
+python -m scsim.experiment_config configs/experiments/sourcing_authority_paired.yaml --output results/sourcing_authority_paired
+```
+
+The synthetic deterministic comparison uses the same 44-day network, 220 units of customer demand, identical 20-day supplier outage, and identical requests in both scenarios. Central authority denies the local planner's requests at day 13 and procurement authorizes them on day 28; delegated authority allows the day-13 requests. Later duplicate procurement attempts in the delegated case are refused as invalid transitions. The only difference in configuration is the local planner's permissions (aside from scenario names).
+
+| Metric | Centralized | Delegated |
+|---|---:|---:|
+| Customer units fulfilled | 210 / 220 | 220 / 220 |
+| Customer fill rate | 95.45% | 100% |
+| Accepted actions | 2 | 2 |
+| Denied actions | 2 (not authorized) | 2 (invalid transition) |
+
+The delay is illustrative, chosen to exercise service impact: an earlier central approval on day 22 also filled all demand in this fixture. This is one deterministic seed block, not evidence that delegated governance is generally superior; no confidence interval is reported. `require_matched_disruptions: true` verifies the paired outage schedule, and the runner always verifies matched demand. Action counts appear in CSV metrics, while `sourcing.jsonl` retains per-action time, actor, relationship, transition, decision/reason, orders placed as of the request, physical/order availability and final state. Checkpoint snapshots expose managed relationship state separately from native physical status.

@@ -25,6 +25,7 @@ METRICS = (
     "customer_unfulfilled_units", "native_lost_sales_units",
     "native_disruption_lost_sales_units", "native_backorder_units",
     "native_transportation_cost", "native_revenue", "native_total_cost", "native_profit",
+    "sourcing_accepted_actions", "sourcing_denied_actions",
 )
 
 # Upper-rounded 97.5% Student t quantiles. For unlisted degrees of freedom,
@@ -58,6 +59,7 @@ class ExperimentResult:
     paired_summary: list
     manifest: dict
     schedules: list
+    sourcing_audits: list
 
 
 def _seeds(definition):
@@ -154,11 +156,13 @@ def _sha(value):
 def _metrics(result):
     demand = result["demand_by_customers"][1]
     fulfilled = result["fulfillment_received_by_customers"][1]
+    audit = result["sourcing_audit"]
     return dict(zip(METRICS, (
         demand, fulfilled, 100 * fulfilled / demand if demand else None,
         demand - fulfilled, result["lost_sales"][1], result["disruption_lost_sales"][1],
         result["backorders"][1], result["transportation_cost"], result["revenue"],
         result["total_cost"], result["profit"],
+        sum(row["accepted"] for row in audit), sum(not row["accepted"] for row in audit),
     )))
 
 
@@ -240,7 +244,7 @@ def run_experiment(experiment):
     _validate_cases(experiment.definition, experiment.cases)
     baseline = experiment.definition["baseline"]
     names = [scenario.definition["name"] for _, scenario in experiment.cases]
-    runs, pairs, schedules = [], [], []
+    runs, pairs, schedules, sourcing_audits = [], [], [], []
     for seed in experiment.seeds:
         block = {}
         for _, scenario in experiment.cases:
@@ -256,6 +260,9 @@ def run_experiment(experiment):
                    "outage_windows": len(realized["windows"]), **_metrics(result)}
             schedules.append({"scenario": name, "seed": seed, "disruption_fingerprint": fingerprint,
                               **realized})
+            controller = result.get("sourcing_controller")
+            sourcing_audits.append({"scenario": name, "seed": seed, "actions": result["sourcing_audit"],
+                                    "final": controller.snapshot() if controller is not None else None})
             block[name] = row
             runs.append(row)
         control = block[baseline]
@@ -284,7 +291,7 @@ def run_experiment(experiment):
          **summarize([row[key] for row in pairs if row["scenario"] == name])}
         for name in names if name != baseline for key in METRICS
     ]
-    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment), schedules)
+    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment), schedules, sourcing_audits)
 
 
 def write_results(result, output_dir):
@@ -306,6 +313,9 @@ def write_results(result, output_dir):
     with (output_dir / "disruptions.jsonl").open("w", encoding="utf-8") as stream:
         for schedule in result.schedules:
             stream.write(json.dumps(schedule, allow_nan=False) + "\n")
+    with (output_dir / "sourcing.jsonl").open("w", encoding="utf-8") as stream:
+        for audit in result.sourcing_audits:
+            stream.write(json.dumps(audit, allow_nan=False) + "\n")
     # Write manifest last, so its presence indicates the CSVs were exported.
     (output_dir / "manifest.json").write_text(
         json.dumps(result.manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8")

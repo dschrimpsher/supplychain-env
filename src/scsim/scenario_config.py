@@ -12,6 +12,7 @@ import yaml
 import SupplyNetPy.Components as scm
 
 from scsim.disruption_models import realize, schedule_map, validate_models
+from scsim.sourcing import SourcingController, validate_sourcing
 from scsim.network_config import (
     ConfigError, SUMMARY_KEYS, UniqueLoader, build_network, fields,
     load_config, number, validate, validate_seed,
@@ -28,7 +29,7 @@ class Scenario:
 
 def _validate(definition, network):
     fields(definition, ("schema_version", "name", "network", "simulation"),
-           "scenario", ("disruptions", "checkpoints", "disruption_models"))
+           "scenario", ("disruptions", "checkpoints", "disruption_models", "sourcing"))
     if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
         raise ConfigError("Unsupported scenario schema_version; expected 1")
     for key in ("name", "network"):
@@ -74,6 +75,8 @@ def _validate(definition, network):
                 raise ConfigError(f"disruption: overlapping or touching windows for {target}")
 
     validate_models(definition.get("disruption_models", []), targets, facilities)
+    if "sourcing" in definition:
+        validate_sourcing(definition["sourcing"], targets["link"], horizon)
 
     checkpoints = definition.get("checkpoints", {})
     if not isinstance(checkpoints, dict):
@@ -162,6 +165,11 @@ def build_scenario(scenario):
                          node_options=options["node"], link_options=options["link"],
                          seed=scenario.definition["simulation"].get("seed"))
     network["scenario_disruptions"] = realized
+    if "sourcing" in scenario.definition:
+        configuration = scenario.definition["sourcing"]
+        controller = SourcingController(network, configuration, scenario.definition["simulation"]["duration"])
+        network["sourcing_controller"] = controller
+        controller.schedule(configuration.get("actions", []))
     return network
 
 
@@ -220,7 +228,9 @@ def snapshot(network):
             "status": next(iter(statuses)) if len(statuses) == 1 else "partial",
             "inventory_by_sku": lanes,
         }
+    sourcing = network.get("sourcing_controller")
     return deepcopy({
+        **({"sourcing": sourcing.snapshot()} if sourcing is not None else {}),
         "time": network["env"].now,
         "num_of_facilities": network.get("num_of_facilities", network["num_of_nodes"]),
         "facilities": facilities,
@@ -247,6 +257,8 @@ def run_scenario(scenario, *, logging=False):
     network["scenario_name"] = definition["name"]
     network["scenario_seed"] = network["random_seed"]
     network["scenario_snapshots"] = snapshots
+    controller = network.get("sourcing_controller")
+    network["sourcing_audit"] = controller.audit if controller is not None else []
     return network
 
 
@@ -270,6 +282,7 @@ def main():
         "name": result["scenario_name"],
         "seed": result["scenario_seed"],
         "disruptions": result["scenario_disruptions"],
+        "sourcing_audit": result["sourcing_audit"],
         "checkpoints": result["scenario_snapshots"],
     }, indent=2, allow_nan=False, default=lambda value: value.item()))
 

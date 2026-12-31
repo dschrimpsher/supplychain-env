@@ -5,11 +5,11 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 148 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 165 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Next: independent metrics, stochastic production times, and external decision controls.
-- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks, empirically calibrated study, or external decision integration have been validated yet.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Next: independent metrics, stochastic production times, and a full external decision controller.
+- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks or empirically calibrated study have been validated yet. A narrow sourcing action API is validated; the full external decision interface remains pending.
 
 ## 1. Purpose and scope
 
@@ -323,6 +323,19 @@ python -m scsim.experiment_config configs/experiments/recurring_disruptions_pair
 python -m pytest -v
 ```
 
+### Governed sourcing relationships (2026-12-31)
+
+Added [sourcing.py](src/scsim/sourcing.py), optional scenario `sourcing` block, and [sourcing authority experiment](configs/experiments/sourcing_authority_paired.yaml). Governance is attached to a pre-existing, physically valid link (buyer–supplier relationship), not to a globally enabled/disabled supplier. Unmanaged relationships retain legacy eligibility. Managed states are unqualified, qualified and active. Qualification, activation, deactivation and disqualification have explicit allowed transitions and per-actor, per-link permissions. The controller gates the native link's `can_take_order` for both factory and inventory replenishment, preserving the physical status, BOM connectivity and accepted shipments. Activation wakes the buyer; it does not place orders itself. Native replenishment still determines quantity and sourcing priority among eligible links. Physical recovery cannot authorize a relationship.
+
+Scripted requests run at declared times with stable list order for ties; time-zero requests are applied before initialization; later same-time native events follow SimPy queue order and checkpoints precede those events. The Python controller also accepts requests at a paused simulation boundary. All attempts record actor, action, time, link, before/after state, accept/deny reason, cumulative link orders, and physical/order availability. The experiment export adds `sourcing.jsonl` and accepted/denied action counts. This is a simulation authorization mechanism, not a security sandbox or user authentication service. The controller assumes trusted adapter use; direct native code access and arbitrary topology mutations are outside scope.
+
+The two 44-day scenarios hold demand (220 units), supplier outage (days 12–32), topology and action requests fixed. Central authority denies the two local requests on day 13 and permits procurement at day 28; delegated authority approves the local requests at day 13 and later declines the duplicate transitions. The resulting fulfillment is 210/220 (95.45%) vs 220/220 (100%). A central approval at day 22 also yielded full fulfillment during development; day 28 was selected as an illustrative delay that exercises service impact. This is deterministic one-seed characterization, not statistical or empirical evidence of governance superiority. Demand and disruption hashes matched; no interval is reported. Independent test suite: 165 passed, 17 new cases, including scope isolation between buyers, invalid actions, separate physical recovery, blocked factory ordering, in-transit preservation for inventory links, and paired audit export. Workstation editable-fork rerun pending. No changes to the backend.
+
+```bash
+python -m scsim.experiment_config configs/experiments/sourcing_authority_paired.yaml --output results/sourcing_authority_paired
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -367,7 +380,8 @@ These are observations or open engineering questions, not established defects un
 - [x] Extend stochastic inputs to recurring disruption schedules, including common-cause events and explicit replay.
 - [ ] Extend stochastic inputs to manufacturing/extraction times and partial capacity or conditional failure semantics.
 - [x] Implement a replication runner for paired scenarios and uncertainty summaries.
-- [ ] Model candidate supplier qualification/activation and deactivation as auditable, authorized decisions; distinguish these from automatic failover.
+- [x] Model pre-existing candidate supplier relationships with qualification/activation/deactivation and audited, scoped authorization; distinguish these from automatic failover.
+- [ ] Add dynamic physical topology, qualification criteria and approval workflows if research requires them.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
@@ -380,7 +394,7 @@ These are observations or open engineering questions, not established defects un
 - Native non-destructive disruptions leave existing shipments and in-progress manufacturing running; what semantics are needed for additional disruption types?
 - Can external decisions be submitted without competing autonomous replenishment or production logic?
 - Which per-node and per-link counters support full conservation and economic reconciliation?
-- How should the adapter model shared facility resources, cross-SKU interactions and multiple production outputs? Direct factory-to-factory flows and grouped single-SKU inventory lanes now work; dynamic topology changes, qualification/activation and incremental decision semantics remain open.
+- How should the adapter model shared facility resources, cross-SKU interactions and multiple production outputs? Direct factory-to-factory flows and grouped single-SKU inventory lanes now work; qualification/activation now works for existing links; dynamic physical topology and full incremental decision semantics remain open.
 - What empirical data, infrastructure schema, measurement definitions and licenses will be available?
 - No project license selected yet; preserve upstream license notices and choose the project's license before broader distribution.
 
@@ -401,5 +415,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Added experiment YAML, paired replications, uncertainty/CSV exports and reproducibility manifest. Verified 60 runs/30 matched pairs and 133 passing tests independently. |
 
 | 2026-12-31 | Implemented seeded recurring and grouped disruptions, pre-realized schedules, explicit replay, paired schedule checks and outage audit export; 148 tests passed and 30-pair example completed independently. |
+
+| 2026-12-31 | Added link-scoped sourcing authorization/state machine, scripted/live requests and decision audit exports. Verified deterministic matched authority contrast and 165 passing tests independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
