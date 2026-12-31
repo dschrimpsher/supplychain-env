@@ -1,30 +1,167 @@
-# Project notes
+# Supply Chain Environment — Project and Development Notes
 
-## Status — 2026-12-29
+Living engineering record for reproducing the testbed, explaining design choices, and tracking validation evidence. This document records what was actually implemented and observed, separately from proposed work. It is not a claim of scientific validation of the complete environment.
 
-Initial repository scaffold. Installation and smoke test passed on Linux with Python 3.12.3, SupplyNetPy 0.5.1 and pytest 9.2.0. No simulation dynamics or performance benchmarks have been validated yet.
+## Status — 2026-12-30
 
-## Scope and decisions
+- Three deterministic experiments implemented: basic inventory, two-material manufacturing, and alternative sourcing.
+- Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
+- No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
+- Next experiment: controlled supplier and transportation disruptions and recovery.
+- No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
-- Build the environment first, independent of RL, governance and MILP.
-- Evaluate SupplyNetPy before implementing a custom discrete-event engine.
-- Keep backend-specific APIs behind a future adapter.
-- Use configuration-driven networks and reproducible experiments.
-- Keep unpublished research and empirical data out of this public repository.
-- No license selected yet. SupplyNetPy and pytest are pinned to the verified versions; remaining dependencies and transitive versions are not locked yet.
+## 1. Purpose and scope
 
-## Roadmap
+Build a headless, configurable discrete-event supply chain environment independently of any learning algorithm, mathematical optimizer, or governance policy. The simulation represents the physical consequences of operational decisions; decision-making and evaluation are separate components.
+
+The goal is to reuse existing simulation infrastructure wherever feasible rather than write a bespoke event engine. Native policies provide an initial deterministic comparator, not the final research decision architecture.
+
+## 2. Technology selection and rationale
+
+- OR-Gym was explored initially. Legacy OpenAI Gym packaging caused installation problems; OR-Gym also centers its interface on reinforcement learning. We chose to evaluate a general supply chain simulator first.
+- SupplyNetPy 0.5.1 provides native suppliers, manufacturers, inventory nodes, transport links, demand streams, replenishment policies, disruption support, and statistics on top of SimPy.
+- SimPy advances a simulated clock through scheduled events; the environment need not update all nodes on every real-time tick. A future external decision interface may advance it to controlled decision intervals.
+- NetworkX supports network representation; NumPy supports numerical work; PyYAML is available for future configuration loading.
+- pytest provides deterministic characterization and regression tests. Ruff is available for linting.
+- The eventual public interface should be independent of SupplyNetPy's internal objects. First learn the backend through small executable experiments, then introduce an adapter.
+- Prefer public APIs, policy extensions, adapters and subclasses before changing the dependency itself. If a backend change is necessary, isolate it in a fork and preserve the unmodified release as a control.
+
+References: [SupplyNetPy source](https://github.com/SupplyChainSimulation/SupplyNetPy), [documentation](https://supplychainsimulation.github.io/SupplyNetPy/), [supplier selection](https://supplychainsimulation.github.io/SupplyNetPy/guide/supplier-selection/), [statistics](https://supplychainsimulation.github.io/SupplyNetPy/guide/statistics/), [release history](https://supplychainsimulation.github.io/SupplyNetPy/changelog/). Documentation may evolve beyond the pinned release; observed behavior and tagged source take precedence.
+
+## 3. Reproducing the baseline
+
+Verified workstation: Pop!_OS/Linux, Python 3.12.3, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, NumPy 2.6.0, pytest 9.2.0. Full installed package versions are recorded in [requirements.lock](requirements.lock). The project metadata permits Python >=3.11, but only 3.12.3 has been reported tested.
+
+```bash
+git clone https://github.com/dschrimpsher/supplychain-env.git
+cd supplychain-env
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.lock
+python -m pip install --no-deps -e .
+python -m scsim
+python -m pytest -v
+```
+
+The lock file was captured from the developer's working environment. A fresh install from it on a different machine has not yet been independently verified. It records versions, not hashes or the Python interpreter itself.
+
+For backend debugging, the developer forked SupplyNetPy and checked out upstream tag `v0.5.1`. The simulator's venv now uses the adjacent source checkout via editable installation:
+
+```bash
+# From supplychain-env, with the venv active:
+python -m pip install -e ../SupplyNetPy
+python -m pytest -v
+```
+
+Use `git rev-parse HEAD` and `git status --short` in that checkout to record the actual backend revision and any local changes before each formal experiment. The proposed development branch is `research-dev`; verify the actual branch locally. Use the published package and lock file for a clean release baseline. Editable source changes immediately affect the simulation.
+
+## 4. Incremental implementation and validation
+
+### Experiment 1 — Basic inventory
+
+Source: [basic_inventory.py](src/scsim/experiments/basic_inventory.py); [test_basic_inventory.py](tests/test_basic_inventory.py).
+
+An infinite supplier feeds one retailer. Synthetic deterministic inputs: 50 initial units, capacity 150, (s,S) replenishment thresholds (100,150), 2-day lead time, demand of 10 units per day, 20-day horizon. Unit purchase price 100, sale price 105, transport cost 5/order.
+
+Observed trace: 20 customer orders / 200 units fulfilled, zero lost sales/backorders, 250 supplier units received and 50 still in transit. Physical inventory reconciles: 50 + 250 - 200 = 100. Revenue 21,000, reported total cost 25,435, reported profit -4,435. The automated test checks final inventory, customer demand/fulfillment, lost sales, backorders and revenue.
+
+### Experiment 2 — Manufacturing
+
+Source: [manufacturing.py](src/scsim/experiments/manufacturing.py); [test_manufacturing.py](tests/test_manufacturing.py).
+
+Two suppliers feed a factory that produces one finished product, then ships to a retailer. Bill of materials: 2 units A + 1 unit B per finished unit. Batch size 10, production time 1 day, link lead times 2 days, 5 customer units/day over 20 days. Factory and retailer each begin with 40 finished units; capacities 60 and 40 respectively. Their initial combined finished stock cannot satisfy all 100 customer units without new manufacturing.
+
+Observed trace and manual reconciliation:
+- 10 batches / 100 finished products made; 20 customer orders / 100 units fulfilled; no lost sales.
+- Factory received 200 units A and 100 units B, all required by completed production. Another 40 A and 20 B were in transit at the cutoff.
+- Final factory inventory 40, retailer 20, finished goods in transit 20. Balance: initial 80 + production 100 - customer consumption 100 = 40 + 20 + 20.
+- Aggregate available inventory 2060; internal demand [17 orders, 460 units], internal receipts [14 orders, 380 units]; zero reported waste and shortage.
+- Reported revenue 5300, total cost 3755.60, profit 1544.40.
+
+Tests assert topology, customer demand/fulfillment, final node inventory, aggregate counts and selected repeatable outputs. Exact raw-material and finished-goods-in-transit conservation were reconciled manually from the trace; automated assertions on native production and material counters are still needed.
+
+### Experiment 3 — Alternative sourcing
+
+Source: [alternative_sourcing.py](src/scsim/experiments/alternative_sourcing.py); [test_alternative_sourcing.py](tests/test_alternative_sourcing.py).
+
+Extend the manufacturing topology to five operational sites and four transport links. A1 and A2 supply the same RawMaterial A definition, B1 supplies B. A1 lead time 4 days, A2 lead time 1 day; baseline transport costs 5 and 15 per order, respectively. Material purchase price stays the same for A1 and A2; only route cost changes.
+
+Three controlled scenarios:
+
+| Scenario | First A link | A1/A2 transport cost | Observed selected supplier |
+|---|---|---|---|
+| a1_first | A1 | 5 / 15 | A1 |
+| a2_first | A2 | 5 / 15 | A2 |
+| cost_reversed | A1 | 15 / 5 | A1 |
+
+The tests confirm that, under these conditions, the factory chooses the first eligible supplier by link creation order, does not split A orders, and does not switch based on the tested cost reversal. Per-supplier `demand_received` statistics establish the result; a repeatability test compares supplier orders and selected aggregate metrics. This agrees with the documented limitation that manufacturers do not yet use configurable supplier-selection policies. Disrupted-supplier behavior has not yet been tested.
+
+Run:
+```bash
+python -m scsim.experiments.manufacturing
+python -m scsim.experiments.alternative_sourcing
+python -m scsim.experiments.alternative_sourcing a2_first --trace
+python -m pytest -v
+```
+Trace logging is optional on manufacturing and alternative sourcing; tests use the quiet default. Keep individual traces separate to avoid confusion with a previous run's simulation_trace.log.
+
+## 5. Known limitations and interpretation of metrics
+
+These are observations or open engineering questions, not established defects unless specifically confirmed.
+
+- `inventory.on_hand`/log "on hand" appears to include outstanding orders; distinguish inventory position from physical `inventory.level`.
+- `avg_available_inv` was zero in both early traces despite positive stock; investigate the aggregate implementation and prefer validated per-node time-weighted measurements.
+- Aggregate available inventory combines unlike items; do not interpret raw inputs and finished units as interchangeable.
+- Aggregate demand and cost-per-item can combine internal procurement, raw materials and external customer orders. For meaningful external service metrics, separate these flows.
+- Manufacturing aggregate revenue (5300) minus external sales (100 x 30 = 3000) equals internal purchases (2300). Internal transfer accounting appears included in revenue and costs; reported profit is not automatically equivalent to consolidated accounting profit or cash flow.
+- Inventory purchases are expensed in the observed reported metrics; terminal inventory and goods in transit need explicit accounting to avoid finite-horizon reward artifacts.
+- SupplyNetPy 0.5.1 release notes identify a potentially double-counted destroyed-inventory cost addressed in later unreleased changes. Verify disruption semantics and cost accounting before using such metrics in evaluation.
+- No measured scaling limit is established. The initial five-node experiment does not demonstrate enterprise-scale fidelity.
+- Autonomous backend decisions must eventually be replaceable or constrained by an external controller; avoid allowing native policies to bypass authorized actions.
+
+## 6. Architecture decisions and experiment design requirements
+
+- Separate physical network configuration (nodes, links, products, capacities, BOMs) from empirical operating parameters (order arrivals, quantities, transport behavior). Use synthetic infrastructure for now; a topology dataset is an open input, not a blocker.
+- Keep empirical-data adapters outside the simulator and never add private or unpublished datasets to this public repository.
+- Keep environment, disruption generator, experimental controller, measurement/audit history and external decision interface separate.
+- Design explicit observations and permitted operational actions, with simulation time controlled externally when needed.
+- Record scenario inputs, random seeds, code/dependency revision, event histories and time-series outcomes. Identical disturbance schedules should be replayable across comparable decision policies. Later stochastic studies should control random streams, use replicated runs and report uncertainty.
+- Initial validation uses simple hand-checkable deterministic scenarios; distinguish characterization of backend behavior from independent verification of physical or economic validity.
+- Calculate research-facing metrics independently where native aggregate statistics do not have the required semantics. Do not build the desired research outcome into the environment or reward calculations.
+
+## 7. Roadmap
 
 - [x] Install dependencies in a clean Python environment and run smoke test.
-- [ ] Reproduce a documented SupplyNetPy manufacturing example.
-- [ ] Validate material conservation, cost accounting and deterministic replay.
+- [x] Pin dependencies and record working environment.
+- [x] Basic inventory characterization and manual conservation check.
+- [x] Native manufacturing example, repeatability and manual BOM/product conservation.
+- [x] Alternative supplier selection characterization.
+- [x] Establish editable fork baseline; regression tests passed.
+- [ ] Controlled supplier failure, link failure, and simultaneous A-supplier failure; compare with no-disruption baseline and observe recovery.
+- [ ] Automate production/material/transit conservation and independent economic accounting.
 - [ ] Implement configuration loading and a backend adapter.
-- [ ] Build a reference network with three suppliers, three factories, three warehouses and four retailers.
-- [ ] Add controlled disruptions and time-series metrics.
-- [ ] Benchmark 50, 200 and 1,000-node networks; these are targets, not established capabilities.
-- [ ] Define external observation and action interfaces.
+- [ ] Build a reference network with three suppliers, three factories, three warehouses and four retailers; refine topology according to available infrastructure data.
+- [ ] Add time-series metrics, event/audit history, repeatable scenario schedules and experiment controller.
+- [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
+- [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
+- [ ] Define external observation/action interfaces and native-policy enable/disable behavior.
 - [ ] Integrate external optimization and learning only after environment validation.
 
-## Open questions
+## 8. Open questions
 
-Backend support for external control, multi-product manufacturing, runtime disruption semantics and scalability needs verification. Determine empirical data schema and licensing before publication.
+- Can factory sourcing be externally controlled by a policy rather than link ordering? Can an order be split?
+- What happens to existing shipments and in-progress manufacturing during each disruption?
+- Can external decisions be submitted without competing autonomous replenishment or production logic?
+- Which per-node and per-link counters support full conservation and economic reconciliation?
+- How do multi-product networks, topology reconfiguration and incremental simulation behave?
+- What empirical data, infrastructure schema, measurement definitions and licenses will be available?
+- No project license selected yet; preserve upstream license notices and choose the project's license before broader distribution.
+
+## 9. Development log
+
+| Date | Work and outcome |
+|---|---|
+| 2026-12-29 | Initialized project skeleton, smoke test and verified dependency versions; captured lock file. Implemented basic inventory, manufacturing and alternative sourcing experiments. Developer ran the tests and provided traces for manual reconciliation. |
+| 2026-12-30 | Forked and cloned upstream SupplyNetPy at v0.5.1, installed editable checkout, developer reported all seven tests passing. Updated this living record with rationale and validation boundaries. |
+
+Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
