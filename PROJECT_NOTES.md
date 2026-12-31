@@ -8,7 +8,7 @@ Living engineering record for reproducing the testbed, explaining design choices
 - Expanded suite: 17 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- Next: configuration-driven infrastructure, independent metrics, and finer-grained event histories.
+- YAML network loader implemented for the three baseline topologies; 35 tests passed independently. Next: separate disruption scenarios, independent metrics, and finer-grained event histories.
 - No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -22,7 +22,7 @@ The goal is to reuse existing simulation infrastructure wherever feasible rather
 - OR-Gym was explored initially. Legacy OpenAI Gym packaging caused installation problems; OR-Gym also centers its interface on reinforcement learning. We chose to evaluate a general supply chain simulator first.
 - SupplyNetPy 0.5.1 provides native suppliers, manufacturers, inventory nodes, transport links, demand streams, replenishment policies, disruption support, and statistics on top of SimPy.
 - SimPy advances a simulated clock through scheduled events; the environment need not update all nodes on every real-time tick. A future external decision interface may advance it to controlled decision intervals.
-- NetworkX supports network representation; NumPy supports numerical work; PyYAML is available for future configuration loading.
+- NetworkX supports network representation; NumPy supports numerical work; PyYAML reads versioned network definitions.
 - pytest provides deterministic characterization and regression tests. Ruff is available for linting.
 - The eventual public interface should be independent of SupplyNetPy's internal objects. First learn the backend through small executable experiments, then introduce an adapter.
 - Prefer public APIs, policy extensions, adapters and subclasses before changing the dependency itself. If a backend change is necessary, isolate it in a fork and preserve the unmodified release as a control.
@@ -31,7 +31,7 @@ References: [SupplyNetPy source](https://github.com/SupplyChainSimulation/Supply
 
 ## 3. Reproducing the baseline
 
-Verified workstation: Pop!_OS/Linux, Python 3.12.3, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, NumPy 2.6.0, pytest 9.2.0. Full installed package versions are recorded in [requirements.lock](requirements.lock). The project metadata permits Python >=3.11, but only 3.12.3 has been reported tested.
+Verified workstation: Pop!_OS/Linux, Python 3.12.3, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, NumPy 2.6.0, pytest 9.2.0. Full installed package versions are recorded in [requirements.lock](requirements.lock). The project metadata permits Python >=3.11, with 3.12.3 tested on the workstation and 3.12.16 tested independently.
 
 ```bash
 git clone https://github.com/dschrimpsher/supplychain-env.git
@@ -133,6 +133,23 @@ python -m pytest -v
 
 The CLI emits JSON phase snapshots. With `--trace`, capture both stdout and stderr as above: the native `simulation_trace.log` is reopened for each incremental simulation phase and contains only the final phase. Trace and phase snapshots are sufficient for these characterization tests, not yet continuous event history or a general disruption scheduler. Random disruptions, physical destruction, interrupted in-flight shipments and permanent capacity loss remain separate experiments.
 
+### Experiment 5 — Configuration-driven infrastructure (2026-12-31)
+
+Source: [network_config.py](src/scsim/network_config.py), [configs/](configs/), [test_network_config.py](tests/test_network_config.py).
+
+Version 1 defines materials, products and their bills of materials, operational nodes, directed transport links, demand streams and the run duration. The adapter converts plain YAML data into native SupplyNetPy objects; materials are shared by reference within one network, but every build creates fresh simulation objects. YAML list ordering is preserved because native manufacturing supplier selection depends on the ordering of links. Unknown fields, duplicate keys/IDs, invalid references, invalid numeric inputs and unsupported policies are rejected. YAML uses a safe loader; no arbitrary Python functions are accepted from configuration.
+
+Three synthetic configurations reproduce the basic inventory, manufacturing and alternative-sourcing Python experiments. Changing link order or reversing stored transport costs reproduces the earlier sourcing variants. The regression tests compare native summary metrics, internal flow counts and sourcing order counts against the existing Python models, rather than replacing those models with the new loader. Manufacturing YAML produced 100/100 customer units, 2060 aggregate inventory and reported profit 1544.40, matching the baseline.
+
+Independent validation: 35 passed (17 existing, 18 new) under Python 3.12.16 with published SupplyNetPy 0.5.1, PyYAML 6.0.5, SimPy 4.1.2, NetworkX 3.7, pytest 9.2.0, NumPy 2.3.5 and Matplotlib 3.10.8. Workstation rerun pending. No fork modification or dependency change was required. Configuration version 1 intentionally limits site types to finite/infinite suppliers, factories and retailers with constant demand/transport and native (s,S) policies. No claim of full backend schema coverage, empirical calibration or scale validation.
+
+Next: separate scenario configuration from infrastructure (including replayable outages), then add empirical parameters and independent measurement. Keep the disruption characterization experiment intact until the scenario implementation reproduces its results. The current YAML runner returns native results; it is not yet the long-term decision or observation API.
+
+```bash
+python -m scsim.network_config configs/manufacturing.yaml
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -192,5 +209,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-29 | Initialized project skeleton, smoke test and verified dependency versions; captured lock file. Implemented basic inventory, manufacturing and alternative sourcing experiments. Developer ran the tests and provided traces for manual reconciliation. |
 | 2026-12-30 | Forked and cloned upstream SupplyNetPy at v0.5.1, installed editable checkout, developer reported all seven tests passing. Updated this living record with rationale and validation boundaries. |
 | 2026-12-31 | Extracted the reusable alternative-sourcing network builder and added deterministic disruptions, phase snapshots and regression tests. Independent published-package run: 17 passed; both-supplier outage produces delayed lost sales after recovery. |
+
+| 2026-12-31 | Implemented versioned YAML network loader, three synthetic fixtures, CLI and regression/validation tests; 35 passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

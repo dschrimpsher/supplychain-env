@@ -1,0 +1,17 @@
+schema_version: 1
+simulation: {duration: 20}
+nodes:
+  - {id: S1, name: Supplier, node_type: infinite_supplier}
+  - id: R1
+    name: Retailer
+    node_type: retailer
+    capacity: 150
+    initial_level: 50
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 100, S: 150}
+    product_buy_price: 100
+    product_sell_price: 105
+links:
+  - {id: L1, source: S1, sink: R1, cost: 5, lead_time: 2}
+demands:
+  - {id: D1, name: Customers, demand_node: R1, order_interval: 1, order_quantity: 10}

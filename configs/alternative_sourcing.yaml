@@ -1,0 +1,61 @@
+schema_version: 1
+simulation: {duration: 20}
+materials:
+  - {id: A, name: Material A, extraction_quantity: 100, extraction_time: 1, mining_cost: 1, cost: 2}
+  - {id: B, name: Material B, extraction_quantity: 100, extraction_time: 1, mining_cost: 1, cost: 3}
+products:
+  - id: P1
+    name: Finished product
+    manufacturing_cost: 5
+    manufacturing_time: 1
+    batch_size: 10
+    bill_of_materials: {A: 2, B: 1}
+    sell_price: 20
+nodes:
+  - id: A1
+    name: A1
+    node_type: supplier
+    capacity: 1000
+    initial_level: 1000
+    inventory_holding_cost: 0.01
+    raw_material: A
+  - id: A2
+    name: A2
+    node_type: supplier
+    capacity: 1000
+    initial_level: 1000
+    inventory_holding_cost: 0.01
+    raw_material: A
+  - id: B1
+    name: B1
+    node_type: supplier
+    capacity: 1000
+    initial_level: 1000
+    inventory_holding_cost: 0.01
+    raw_material: B
+  - id: F1
+    name: Factory
+    node_type: factory
+    capacity: 60
+    initial_level: 40
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 40, S: 60}
+    product: P1
+    product_sell_price: 20
+  - id: R1
+    name: Retailer
+    node_type: retailer
+    capacity: 40
+    initial_level: 40
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 20, S: 40}
+    product_buy_price: 20
+    product_sell_price: 30
+links:
+  # Native factory supplier selection depends on link list order.
+  - {id: LA1, source: A1, sink: F1, cost: 5, lead_time: 4}
+  - {id: LA2, source: A2, sink: F1, cost: 15, lead_time: 1}
+  - {id: LB1, source: B1, sink: F1, cost: 5, lead_time: 2}
+  - {id: LFR, source: F1, sink: R1, cost: 5, lead_time: 2}
+demands:
+  - {id: D1, name: Customers, demand_node: R1, order_interval: 1, order_quantity: 5}

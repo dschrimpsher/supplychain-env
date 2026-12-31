@@ -1,0 +1,223 @@
+"""Load version-1 deterministic network configurations for SupplyNetPy."""
+import argparse
+from copy import deepcopy
+import json
+import math
+from pathlib import Path
+
+import yaml
+import SupplyNetPy.Components as scm
+
+
+class ConfigError(ValueError):
+    """Invalid or unsupported network definition."""
+
+
+class UniqueLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        self.flatten_mapping(node)
+        result = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str) or key in result:
+                raise ConfigError(f"Invalid or duplicate YAML key: {key!r}")
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+def fields(value, required, context, optional=()):
+    if not isinstance(value, dict):
+        raise ConfigError(f"{context}: expected mapping")
+    missing = set(required) - value.keys()
+    unknown = value.keys() - set(required) - set(optional)
+    if missing or unknown:
+        raise ConfigError(f"{context}: missing {sorted(missing)}, unknown {sorted(unknown)}")
+
+
+def number(value, context, positive=False):
+    if (type(value) not in (int, float) or not math.isfinite(value)
+            or value < 0 or (positive and value == 0)):
+        raise ConfigError(f"{context}: invalid numeric value {value!r}")
+
+
+def validate(config):
+    fields(config, ("schema_version", "simulation", "nodes", "links", "demands"),
+           "network", ("materials", "products"))
+    if type(config["schema_version"]) is not int or config["schema_version"] != 1:
+        raise ConfigError("Unsupported schema_version; expected 1")
+    fields(config["simulation"], ("duration",), "simulation")
+    number(config["simulation"]["duration"], "simulation.duration", True)
+    schemas = {
+        "materials": "name extraction_quantity extraction_time mining_cost cost",
+        "products": "name manufacturing_cost manufacturing_time batch_size bill_of_materials sell_price",
+        "links": "source sink cost lead_time",
+        "demands": "name demand_node order_interval order_quantity",
+    }
+    inventory = "capacity initial_level inventory_holding_cost"
+    priced = "replenishment product_sell_price"
+    node_schemas = {
+        "infinite_supplier": "",
+        "supplier": f"{inventory} raw_material",
+        "factory": f"{inventory} {priced} product",
+        "retailer": f"{inventory} {priced} product_buy_price",
+    }
+    indexes = {}
+    for section in ("materials", "products", "nodes", "links", "demands"):
+        items = config.get(section, [])
+        if not isinstance(items, list):
+            raise ConfigError(f"{section}: expected list")
+        index = indexes[section] = {}
+        for item in items:
+            ident = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(ident, str) or not ident.strip() or ident in index:
+                raise ConfigError(f"{section}: missing, invalid or duplicate id {ident!r}")
+            context = f"{section}.{ident}"
+            if section == "nodes":
+                kind = item.get("node_type")
+                if not isinstance(kind, str) or kind not in node_schemas:
+                    raise ConfigError(f"{context}: unsupported node_type {kind!r}")
+                spec = f"name node_type {node_schemas[kind]}"
+            else:
+                spec = schemas[section]
+            fields(item, ("id", *spec.split()), context)
+            for key, value in item.items():
+                if key in ("id", "name", "node_type", "source", "sink", "raw_material", "product", "demand_node"):
+                    if not isinstance(value, str) or not value.strip():
+                        raise ConfigError(f"{context}.{key}: expected nonempty string")
+                elif key == "bill_of_materials":
+                    if not isinstance(value, dict) or not value:
+                        raise ConfigError(f"{context}: expected nonempty bill_of_materials")
+                    for material, quantity in value.items():
+                        number(quantity, f"{context}.{material}", True)
+                elif key == "replenishment":
+                    fields(value, ("type", "s", "S"), context)
+                    if value["type"] != "ss":
+                        raise ConfigError(f"{context}: only ss replenishment supported")
+                    number(value["s"], context)
+                    number(value["S"], context)
+                else:
+                    number(value, f"{context}.{key}", key in (
+                        "capacity", "extraction_quantity", "extraction_time",
+                        "manufacturing_time", "batch_size", "lead_time",
+                        "order_interval", "order_quantity"))
+            if "capacity" in item and item["initial_level"] > item["capacity"]:
+                raise ConfigError(f"{context}: initial_level exceeds capacity")
+            if "replenishment" in item:
+                policy = item["replenishment"]
+                if not policy["s"] <= policy["S"] <= item["capacity"]:
+                    raise ConfigError(f"{context}: require s <= S <= capacity")
+            index[ident] = item
+    used = set()
+    for section in ("nodes", "links", "demands"):
+        if not indexes[section]:
+            raise ConfigError(f"{section}: at least one required")
+        overlap = used.intersection(indexes[section])
+        if overlap:
+            raise ConfigError(f"Duplicate network id: {sorted(overlap)}")
+        used.update(indexes[section])
+
+    def reference(value, section, context):
+        if value not in indexes[section]:
+            raise ConfigError(f"{context}: unknown {section} reference {value!r}")
+    for item in indexes["products"].values():
+        for material in item["bill_of_materials"]:
+            reference(material, "materials", item["id"])
+    for item in indexes["nodes"].values():
+        for key, section in (("raw_material", "materials"), ("product", "products")):
+            if key in item:
+                reference(item[key], section, item["id"])
+    for item in indexes["links"].values():
+        for key in ("source", "sink"):
+            reference(item[key], "nodes", item["id"])
+        if item["source"] == item["sink"]:
+            raise ConfigError(f"{item['id']}: self-link unsupported")
+    for item in indexes["demands"].values():
+        reference(item["demand_node"], "nodes", item["id"])
+
+
+def load_config(path):
+    """Read and validate YAML without constructing backend objects."""
+    try:
+        with Path(path).open(encoding="utf-8") as stream:
+            config = yaml.load(stream, Loader=UniqueLoader)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+    validate(config)
+    return config
+
+
+def native(record):
+    return {"ID" if key == "id" else key: value for key, value in record.items()}
+
+
+def constant(value):
+    return lambda: value
+
+
+def build_network(config):
+    """Create a fresh backend network without changing the input definition."""
+    validate(config)
+    config = deepcopy(config)
+    materials = {item["id"]: scm.RawMaterial(**native(item))
+                 for item in config.get("materials", [])}
+    products = {}
+    for item in config.get("products", []):
+        record = native(item)
+        record["raw_materials"] = [(materials[key], quantity) for key, quantity
+                                   in record.pop("bill_of_materials").items()]
+        products[item["id"]] = scm.Product(**record)
+    nodes = []
+    for item in config["nodes"]:
+        record = native(item)
+        if "raw_material" in record:
+            record["raw_material"] = materials[record["raw_material"]]
+        if "product" in record:
+            record["product"] = products[record["product"]]
+        if "replenishment" in record:
+            policy = record.pop("replenishment")
+            record["replenishment_policy"] = scm.SSReplenishment
+            record["policy_param"] = {"s": policy["s"], "S": policy["S"]}
+        nodes.append(record)
+    links = []
+    for item in config["links"]:
+        record = native(item)
+        record["lead_time"] = constant(record["lead_time"])
+        links.append(record)
+    demands = []
+    for item in config["demands"]:
+        record = native(item)
+        record["order_arrival_model"] = constant(record.pop("order_interval"))
+        record["order_quantity_model"] = constant(record.pop("order_quantity"))
+        demands.append(record)
+    # List order is intentional: native factory sourcing depends on link order.
+    return scm.create_sc_net(nodes=nodes, links=links, demands=demands)
+
+
+def run_config(config, *, logging=False):
+    """Run a fresh network for the configured horizon; return native results."""
+    return scm.simulate_sc_net(build_network(config),
+                               sim_time=config["simulation"]["duration"], logging=logging)
+
+
+SUMMARY_KEYS = (
+    "num_of_nodes", "num_of_links", "demand_by_customers",
+    "fulfillment_received_by_customers", "lost_sales", "backorders",
+    "available_inv", "revenue", "total_cost", "profit",
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--trace", action="store_true")
+    args = parser.parse_args()
+    try:
+        network = run_config(load_config(args.path), logging=args.trace)
+    except (ConfigError, OSError) as exc:
+        parser.error(str(exc))
+    print(json.dumps({key: network[key] for key in SUMMARY_KEYS}, indent=2,
+                     default=lambda value: value.item()))
+
+
+if __name__ == "__main__":
+    main()
