@@ -253,6 +253,7 @@ The output directory must be new; existing results are never overwritten. Output
 | `disruptions.jsonl` | One record per run: generated episodes, effective native outage windows, RNG digests and schedule fingerprint |
 | `resilience.jsonl` | Per-run customer-service, recovery, exposure, transport-cost reports and per-demand totals |
 | `resilience_bins.csv` | Arrival-cohort service and transaction-time transport cost by configurable time bin |
+| `episodes.jsonl` | Completed external-policy episode replay records (only for callback-driven experiments) |
 | `manifest.json` | Effective seeds, input definitions and SHA-256 hashes, interpreter/dependency versions, Git revision/dirty status where detectable, and method definitions |
 
 The summaries report n, mean, sample standard deviation, extrema and nominal two-sided 95% Student t confidence intervals (per-scenario recovery confirmation proportions instead use Wilson score intervals). The interval is computed on independent seed blocks (paired differences for comparisons), not on individual customer orders or checkpoints. For unlisted degrees of freedom, the runner uses the next lower tabulated t degrees of freedom, giving a slightly conservative critical value without an additional statistics dependency. Undefined metrics are omitted from their respective summaries; fewer than two observations leave the SD and interval blank. Fill rate is the mean of per-replication percentages, not a pooled ratio; paired differences in fill rate are percentage points. Intervals are unadjusted for multiple comparisons, not clipped to metric bounds, and assume independent replications and approximately normal sampling distributions of the means.
@@ -394,3 +395,100 @@ The existing 30-pair stochastic shared-material outage now also reports mean tim
 ```bash
 python -m scsim.experiment_config configs/experiments/shared_material_paired.yaml --output results/resilience_reference
 ```
+
+
+## External algorithm integration (API v1)
+
+The controller is deliberately framework-independent: no Gym dependency, fixed RL reward, action-vector encoding or optimization solver is required. It accepts a loaded scenario or its YAML path. Ann's code can use a MILP solution, heuristic, or learned policy to construct requests.
+
+```python
+from scsim.environment import SupplyChainEnv
+
+env = SupplyChainEnv("configs/scenarios/external_inventory.yaml", actor="planner")
+state = env.reset(seed=42)
+
+while not env.done:
+    # Replace this example rule with the optimizer or learned policy.
+    requests = []
+    for option in state["available_actions"]["replenish"]:
+        if option["can_order"] and state["nodes"][option["node"]]["inventory_position"] <= 100:
+            requests.append({
+                "type": "replenish",
+                "node": option["node"],
+                "quantity": option["max_quantity"],
+            })
+    result = env.step(requests, duration=1)
+    state = result["observation"]
+
+metrics = env.get_metrics()
+record = env.episode_record()
+```
+
+### Public methods
+
+| Method | Behavior |
+|---|---|
+| `describe()` | Static topology, BOMs, configured costs/capacities, horizon, actor's own authority and manual-site IDs |
+| `reset(seed=None)` | Fresh native network and measurement state; return time-zero observation; None uses configured seed |
+| `observe()` | Deep-copied current nodes, links, demand counters, facility/group states, live customer measurements and available action descriptions |
+| `available_actions()` | This actor's currently allowed sourcing transitions and manual-order quantity bounds |
+| `step(actions, duration)` | Validate request shapes, apply sequential requests, advance same environment to min(now+duration, horizon); return time boundaries, outcomes, realized deltas, next observation and done |
+| `get_metrics()` | Current cumulative offered/delivered/rejected demand and transport charges; full retrospective resilience after termination only |
+| `get_audit()` | Copy of external action attempts and native sourcing action audit so far |
+| `episode_record()` | After completion, export JSON-serializable inputs, effective seed, realized outages, decision batches, audit, final state/metrics and package metadata |
+| `replay_episode(record)` | Rebuild and replay recorded decisions; reject if the realized schedule, decisions, audit, metrics or final observation differ |
+
+Time semantics match version-1 scenarios: `reset` observes the initial stock before time-zero events. A step processes events in the half-open interval [start,end), so an outage scheduled exactly at an observation cutoff is not visible as active until a subsequent step processes that event. Submitted decisions are made at the current pre-event boundary, before native events at that timestamp; the native request process and normal SimPy priority/order rules determine whether it ultimately commits. Choose and hold a decision interval fixed for comparative research. A final step is clipped to the horizon; further steps require reset. Shape errors (including unknown keys, duplicate replenishment site in a batch, invalid quantities or zero duration) reject the entire batch before any actions. Well-formed domain denials are individually audited and the step still advances. If a native event fails, the controller fails closed until reset. Time/quantity inputs are ordinary finite Python int/float values, not arbitrary solver objects.
+
+The policy receives the current global physical state, not future realized outages, seeds or RNG digests. It also does not receive full-horizon resilience computed using future schedules. This is not a security sandbox or an information-constrained/POMDP view; trusted Python code that accesses private native state/configuration can bypass the interface. Policy design must avoid using privileged information. Current observations omit exact queued event/remaining-transit times and are not guaranteed to be a complete Markov state; they include cumulative per-link placements and receipts and node-level inventory/pipeline information. The static topology/config describes known distributions and parameters. All returned state and audit records are copies.
+
+### Authorized operational requests
+
+The scenario can opt individual replenishing nodes into **external** quantity decisions:
+
+```yaml
+operations:
+  manual_nodes: [R1]
+  authorities:
+    planner:
+      R1: {max_quantity: 100}
+```
+
+On those nodes the native automatic replenishment policy is disabled at construction. Native extraction, production, transport and customer demand remain autonomous. A factory's replenishment request plans finished product units and the backend calculates each required BOM input. Other inventory nodes continue their configured native policies. Without an external request, manual nodes do not reorder. The limit is **per request/decision boundary**, not a total budget or rate constraint.
+
+Supported requests:
+
+```python
+{"type": "sourcing", "link": "LA2", "action": "qualify"}
+{"type": "sourcing", "link": "LA2", "action": "activate"}
+{"type": "replenish", "node": "F1", "quantity": 30}
+```
+
+Sourcing requests must precede replenishment requests in a batch. The actor is fixed by the env constructor, not provided in a request. A sourcing action must satisfy the existing scoped permissions and relationship state machine. A replenishment request requires a manual site, explicit actor authority, allowed positive quantity, available inventory-position headroom, an active buyer, and eligible native suppliers (every required BOM material for a factory). Submissions use native `place_order` with its selection rule and native process-level rechecks. A submitted request is **not** a guarantee that a purchase was committed or fulfilled; check actual link counters in the resulting state. Specific route/quantity allocation, split orders, production scheduling, rate or monetary budgets, approval delays, and dynamic physical topology are not yet implemented. A policy cannot use manual replenish requests to compete with native replenishment on uncontrolled sites.
+
+Scripted sourcing requests in the scenario are disabled by default in the external controller so decisions are not duplicated. Explicitly set `run_scripted_actions=True` if a designed experiment includes a scripted authority/approval process alongside the external agent. The existing scenario CLI retains its scripted behavior. A scenario with manual nodes and no external actions is a no-replenishment control at those sites, not the autonomous baseline.
+
+### Paired experiments with a policy callback
+
+The existing experiment runner accepts an optional Python callback factory. It creates a fresh policy for each scenario/seed block using only a copy of the public description:
+
+```python
+from scsim.experiment_config import load_experiment, run_experiment, write_results
+from scsim.experiments.external_policy import policy_factory
+
+experiment = load_experiment("configs/experiments/external_policy_paired.yaml")
+result = run_experiment(experiment, policy_factory=policy_factory,
+                        decision_interval=1, actor="planner",
+                        policy_id="demo_order_up_to_v1")
+write_results(result, "results/external_policy")
+```
+
+`policy_factory(description)` returns a callable `policy(observation) -> list[request]`. The runner verifies matched offered demand and optionally identical outage schedules as before. `policy_id` is required for traceability; the experiment manifest records execution mode, decision interval, actor and scripted-action setting. Cite the external policy's own code revision and RNG setup separately. Completed controlled runs produce `episodes.jsonl`, which can replay recorded actions without needing the original policy code. For a single episode use `run_policy(scenario, policy, decision_interval=..., seed=..., actor=...)`. Full resilience is evaluated separately from the policy's decisions; no reward is supplied by the controller.
+
+Executable example:
+
+```bash
+python -m scsim.experiments.external_policy --output results/external_policy
+```
+
+One 20-day deterministic pair gives 200/200 fulfilled units for both native (s,S) replenishment and the daily external example policy. The external policy submits four orders and incurs 20 transport charges versus 25 native; frequency/event-boundary differences mean these are not equivalent policies and there is no statistical comparison from one seed. [external_factory.yaml](configs/scenarios/external_factory.yaml) demonstrates manual factory quantities and activation of a reserve supplier during an outage.

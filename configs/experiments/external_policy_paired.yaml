@@ -1,0 +1,8 @@
+schema_version: 1
+name: external_policy_paired
+baseline: resilience_retail_control
+seeds: [42]
+require_matched_disruptions: true
+scenarios:
+  - ../scenarios/resilience_retail_control.yaml
+  - ../scenarios/external_inventory.yaml

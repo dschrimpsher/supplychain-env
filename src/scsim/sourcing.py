@@ -125,6 +125,15 @@ class SourcingController:
         self._audit.append(row)
         return deepcopy(row)
 
+    def available_actions(self, actor):
+        """Authorized transitions in the current state, independent of outages."""
+        if self._env.now >= self._horizon:
+            return []
+        return [{"link": key, "action": action}
+                for key, state in sorted(self._states.items())
+                for action in self._authorities.get(actor, {}).get(key, [])
+                if TRANSITIONS[action][0] == state]
+
     @property
     def audit(self):
         return deepcopy(self._audit)

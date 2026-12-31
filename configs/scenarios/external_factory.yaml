@@ -1,0 +1,15 @@
+schema_version: 1
+name: external_factory
+network: ../alternative_sourcing.yaml
+simulation: {duration: 44, seed: 42}
+disruptions:
+  - {target_type: node, target: A1, start: 12, duration: 20}
+sourcing:
+  relationships: {LA2: unqualified}
+  authorities:
+    planner: {LA2: [qualify, activate]}
+operations:
+  manual_nodes: [F1]
+  authorities:
+    planner:
+      F1: {max_quantity: 60}

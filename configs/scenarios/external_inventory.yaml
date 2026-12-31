@@ -1,0 +1,9 @@
+schema_version: 1
+name: external_inventory
+network: ../basic_inventory.yaml
+simulation: {duration: 20, seed: 42}
+operations:
+  manual_nodes: [R1]
+  authorities:
+    planner:
+      R1: {max_quantity: 100}

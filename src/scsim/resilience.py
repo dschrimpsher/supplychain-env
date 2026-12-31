@@ -48,6 +48,9 @@ class CustomerLedger:
     def __init__(self, network):
         self.orders = {key: {} for key in network["demands"]}
         self.transport_events = []
+        self._live = {key: {"offered_units": 0, "delivered_units": 0, "rejected_units": 0}
+                      for key in network["demands"]}
+        self._live_transport_cost = 0
         self.link_orders = {key: 0 for key in network["links"]}
         for key, demand in network["demands"].items():
             demand.customer = self._arrival(key, demand, demand.customer)
@@ -62,6 +65,9 @@ class CustomerLedger:
                 raise RuntimeError(f"Duplicate customer order {key}/{customer_id}")
             self.orders[key][customer_id] = CustomerOrder(
                 demand.env.now, order_quantity, demand.demand_node.node_status != "active")
+            self._live[key]["offered_units"] += order_quantity
+            if self.orders[key][customer_id].rejected_at_disrupted_site:
+                self._live[key]["rejected_units"] += order_quantity
             yield from native(customer_id, order_quantity)
         return customer
 
@@ -69,12 +75,14 @@ class CustomerLedger:
         def delivery(order_quantity, customer_id, get_event=None):
             yield from native(order_quantity, customer_id, get_event)
             self.orders[key][customer_id].deliveries.append((demand.env.now, order_quantity))
+            self._live[key]["delivered_units"] += order_quantity
         return delivery
 
     def _delivery_cost(self, key, demand, native):
         def cost():
             amount = native()
             self.transport_events.append((demand.env.now, amount))
+            self._live_transport_cost += amount
             return amount
         return cost
 
@@ -83,7 +91,20 @@ class CustomerLedger:
             native(quantity)
             self.link_orders[key] += 1
             self.transport_events.append((link.env.now, link.cost))
+            self._live_transport_cost += link.cost
         return record
+
+    def live_metrics(self):
+        """As-of-now service counters, without exposing future realized outages."""
+        by_demand = {key: dict(row) for key, row in self._live.items()}
+        offered = sum(row["offered_units"] for row in by_demand.values())
+        delivered = sum(row["delivered_units"] for row in by_demand.values())
+        return {"customer_demand_units": offered, "customer_fulfilled_units": delivered,
+                "customer_unfulfilled_units": offered - delivered,
+                "customer_fill_rate_pct": 100 * delivered / offered if offered else None,
+                "customer_rejected_disrupted_units": sum(row["rejected_units"] for row in by_demand.values()),
+                "resilience_transport_order_cost": self._live_transport_cost,
+                "by_demand": by_demand}
 
     def fingerprints(self):
         result = {}

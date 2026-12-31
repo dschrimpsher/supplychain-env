@@ -5,11 +5,11 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 183 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 208 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. Next: full external decision controller, stochastic production times, and large-network benchmarks.
-- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks or empirically calibrated study have been validated yet. A narrow sourcing action API is validated; the full external decision interface remains pending.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Next: large-network benchmarks, improved action granularity/observability, stochastic production and accounting.
+- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks or empirically calibrated study have been validated yet. Framework-independent paused decision API v1 is validated for sourcing and aggregate replenishment; exact supplier allocations, shared resource constraints and richer observation/action spaces remain pending.
 
 ## 1. Purpose and scope
 
@@ -354,6 +354,21 @@ python -m scsim.experiment_config configs/experiments/shared_material_paired.yam
 python -m pytest -v
 ```
 
+### External decision controller (2026-12-31)
+
+Added [environment.py](src/scsim/environment.py), [operations.py](src/scsim/operations.py), manual site config and example [external policy](src/scsim/experiments/external_policy.py). Controller supports reset/describe/observe/available_actions/step/get_metrics/get_audit/episode_record and replay, with no reward or RL dependency. Current observation contains physical stock, pipeline/counters, relationship states, public topology and actor-scoped action descriptions, but excludes future realized schedules, RNG digests and seeds. Full retrospective resilience is withheld until episode completion; live metrics use incremental customer/transport counters. Observation is global current state, not a complete Markov state or security boundary. Initial observation is pre-event t=0; steps process [now,end), clip final step, and submit requests before same-timestamp native events. Decision intervals must be held fixed across comparisons.
+
+Optional scenario `operations` lists manual replenishment nodes and per-actor per-site maximum request quantities. Native auto-replenishment is disabled only at those nodes at construction; physical production, extraction and flow continue. External actors may submit authorized sourcing state transitions and native aggregate replenishment requests (factory finished units translated via BOM). Requests are checked against site authority, quantity limit, inventory-position headroom, native physical status and eligible suppliers. The quantity limit is per request, not a budget/rate constraint. Sourcing must precede replenishment in a batch and one replenishment per site per step is permitted. Malformed batches are rejected before side effects; valid unauthorized/invalid domain requests are audited and time advances. Accepted submissions are not guaranteed purchase commitments; native source selection and process-level checks remain authoritative. Actor fixed at env creation; arbitrary trusted Python access is outside the gate. Scripted sourcing is opt-in for external episodes; native scripted scenario runs preserve prior behavior.
+
+Paired experiment runner accepts a fresh policy factory, explicit policy ID and decision interval. It uses the same demand/outage matching and independent metrics and exports completed recorded episodes for action replay. The policy gets public description/observation only, not the realized random seed or future schedules. User-controlled policy randomness/code version remain separate research inputs; episode replay reproduces actions rather than retraining. Replayed artifacts compare realized disruptions, action audits, final state and metrics.
+
+Independent published 0.5.1 validation: 208 passing cases, 25 new. Verified manual inventory (no automatic orders, explicit action shipment), factory BOM and reserve activation during a physical failure, script gating, scoped denial and capacity limit, invalid batch atomic validation, stateless snapshots, deterministic reset, stochastic step/checkpoint equivalence and JSON episode replay/export. Example 20-day paired native vs daily external order-up-to rule serves 200/200 both, with 25 native vs 20 external transport charges (4 external submissions). This single deterministic case checks adapter integration, not superiority; decision order/frequency differs from native event-driven rule. Workstation rerun pending. Exact route allocation, order splitting, budgets, partial observability, exact event/remaining-transit observations, production scheduling and Gym/RL integration remain open.
+
+```bash
+python -m scsim.experiments.external_policy --output results/external_policy
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -401,10 +416,12 @@ These are observations or open engineering questions, not established defects un
 - [x] Model pre-existing candidate supplier relationships with qualification/activation/deactivation and audited, scoped authorization; distinguish these from automatic failover.
 - [ ] Add dynamic physical topology, qualification criteria and approval workflows if research requires them.
 - [x] Independent customer-service time-series, outage exposure, recovery confirmation/censoring, and transport-charge measurement.
-- [ ] Extend time-series inventory/conservation metrics and build experiment controller with paused decision boundaries.
+- [x] Paused external decision controller and replayable policy-driven experiment runs.
+- [ ] Extend time-series inventory/conservation metrics.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
-- [ ] Define external observation/action interfaces and native-policy enable/disable behavior.
+- [x] Define framework-independent external observation/step API, scoped sourcing/replenishment requests and native-policy enable/disable at manual sites.
+- [ ] Extend action space to explicit route allocation, budgets, production control and richer state/observation design.
 - [ ] Integrate external optimization and learning only after environment validation.
 
 ## 8. Open questions
@@ -438,5 +455,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Added link-scoped sourcing authorization/state machine, scripted/live requests and decision audit exports. Verified deterministic matched authority contrast and 165 passing tests independently. |
 
 | 2026-12-31 | Added independent customer/transport observation, corrected offered-demand denominator and pairing, exported resilience cohort series and censored recovery metrics; 183 tests passed and reference 30-pair experiment rerun independently. |
+
+| 2026-12-31 | Added external API v1 with scoped quantity decisions, native-policy isolation, callback-driven paired experiment and exact action replay; 208 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

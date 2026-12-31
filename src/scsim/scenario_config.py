@@ -14,6 +14,7 @@ import SupplyNetPy.Components as scm
 from scsim.disruption_models import realize, schedule_map, validate_models
 from scsim.sourcing import SourcingController, validate_sourcing
 from scsim.resilience import CustomerLedger, make_report, measurement_settings
+from scsim.operations import validate_operations
 from scsim.network_config import (
     ConfigError, SUMMARY_KEYS, UniqueLoader, build_network, fields,
     load_config, number, validate, validate_seed,
@@ -30,7 +31,7 @@ class Scenario:
 
 def _validate(definition, network):
     fields(definition, ("schema_version", "name", "network", "simulation"),
-           "scenario", ("disruptions", "checkpoints", "disruption_models", "sourcing"))
+           "scenario", ("disruptions", "checkpoints", "disruption_models", "sourcing", "operations"))
     if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
         raise ConfigError("Unsupported scenario schema_version; expected 1")
     for key in ("name", "network"):
@@ -78,6 +79,8 @@ def _validate(definition, network):
     validate_models(definition.get("disruption_models", []), targets, facilities)
     if "sourcing" in definition:
         validate_sourcing(definition["sourcing"], targets["link"], horizon)
+    if "operations" in definition:
+        validate_operations(definition["operations"], network)
 
     checkpoints = definition.get("checkpoints", {})
     if not isinstance(checkpoints, dict):
@@ -91,6 +94,11 @@ def _validate(definition, network):
             raise ConfigError(f"checkpoint.{name}: invalid or duplicate time")
         used_times.add(at)
     return schedules
+
+
+def validate_scenario(scenario):
+    """Validate an in-memory scenario without generating events or creating a network."""
+    _validate(scenario.definition, scenario.network)
 
 
 def load_scenario(path):
@@ -162,6 +170,8 @@ def build_scenario(scenario):
             f"{kind}_disrupt_time": delay,
             f"{kind}_recovery_time": recovery,
         }
+    for site in scenario.definition.get("operations", {}).get("manual_nodes", []):
+        options["node"].setdefault(site, {})["replenishment_policy"] = None
     network = build_network(scenario.network, env=env,
                          node_options=options["node"], link_options=options["link"],
                          seed=scenario.definition["simulation"].get("seed"))
@@ -175,7 +185,7 @@ def build_scenario(scenario):
     return network
 
 
-def snapshot(network):
+def snapshot(network, *, include_summary=True, include_random_streams=True):
     """Copy generic cumulative metrics and per-site/link disruption counters."""
     nodes = {}
     for key, node in network["nodes"].items():
@@ -236,8 +246,8 @@ def snapshot(network):
         "time": network["env"].now,
         "num_of_facilities": network.get("num_of_facilities", network["num_of_nodes"]),
         "facilities": facilities,
-        "random_streams": network["random_streams"].statistics(),
-        "summary": {key: network[key] for key in SUMMARY_KEYS},
+        **({"random_streams": network["random_streams"].statistics()} if include_random_streams else {}),
+        **({"summary": {key: network[key] for key in SUMMARY_KEYS}} if include_summary else {}),
         "nodes": nodes,
         "links": links,
         "demands": demands,

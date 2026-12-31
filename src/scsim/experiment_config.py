@@ -15,10 +15,11 @@ from urllib.parse import unquote, urlparse
 
 import yaml
 
-from scsim.config_validation import ConfigError, fields, validate_seed
+from scsim.config_validation import ConfigError, fields, number, validate_seed
 from scsim.network_config import UniqueLoader
 from scsim.scenario_config import Scenario, load_scenario, run_scenario
 from scsim.resilience import measurement_settings
+from scsim.environment import SupplyChainEnv, drive_policy
 
 
 METRICS = (
@@ -28,6 +29,7 @@ METRICS = (
     "native_disruption_lost_sales_units", "native_backorder_units",
     "native_transportation_cost", "native_revenue", "native_total_cost", "native_profit",
     "sourcing_accepted_actions", "sourcing_denied_actions",
+    "external_accepted_actions", "external_denied_actions",
     "resilience_on_time_fill_pct", "resilience_matured_demand_units", "resilience_min_bin_fill_pct",
     "resilience_observed_time", "resilience_below_target_time", "resilience_deficit_pp_time",
     "resilience_outage_time", "resilience_target_outage_time", "resilience_recovery_time",
@@ -70,6 +72,7 @@ class ExperimentResult:
     schedules: list
     sourcing_audits: list
     resilience_reports: list
+    episodes: list
 
 
 def _seeds(definition):
@@ -184,6 +187,7 @@ def _sha(value):
 
 def _metrics(result):
     audit = result["sourcing_audit"]
+    external = result.get("external_action_audit", [])
     metrics = {
         **result["resilience"]["metrics"],
         "native_customer_placed_units": result["demand_by_customers"][1],
@@ -195,6 +199,8 @@ def _metrics(result):
         "native_profit": result["profit"],
         "sourcing_accepted_actions": sum(row["accepted"] for row in audit),
         "sourcing_denied_actions": sum(not row["accepted"] for row in audit),
+        "external_accepted_actions": sum(row["accepted"] for row in external),
+        "external_denied_actions": sum(not row["accepted"] for row in external),
     }
     return {key: metrics[key] for key in METRICS}
 
@@ -275,19 +281,47 @@ def _manifest(experiment):
     }
 
 
-def run_experiment(experiment):
-    """Pair every scenario with every seed, verifying matched customer demand."""
+def run_experiment(experiment, *, policy_factory=None, decision_interval=None,
+                   actor="planner", run_scripted_actions=False, policy_id=None):
+    """Pair scenarios and seeds; optionally use a fresh external policy per run.
+
+    policy_factory receives the public topology/authority description and
+    returns a callable observation -> list of requests. No realized seeds or
+    future disruption schedules are passed to that callable.
+    """
     _validate_cases(experiment.definition, experiment.cases)
+    if policy_factory is not None:
+        if not callable(policy_factory):
+            raise ConfigError("policy_factory: expected callable")
+        number(decision_interval, "decision_interval", True)
+        if not isinstance(policy_id, str) or not policy_id.strip():
+            raise ConfigError("policy_id: identify the external policy/version")
+        execution = {"mode": "external", "actor": actor, "policy_id": policy_id,
+                     "decision_interval": decision_interval,
+                     "run_scripted_actions": run_scripted_actions}
+    else:
+        if decision_interval is not None or policy_id is not None:
+            raise ConfigError("decision_interval and policy_id require policy_factory")
+        execution = {"mode": "scripted"}
     baseline = experiment.definition["baseline"]
     names = [scenario.definition["name"] for _, scenario in experiment.cases]
-    runs, pairs, schedules, sourcing_audits, resilience_reports = [], [], [], [], []
+    runs, pairs, schedules, sourcing_audits, resilience_reports, episodes = [], [], [], [], [], []
     for seed in experiment.seeds:
         block = {}
         for _, scenario in experiment.cases:
             # Explicit per-replication seed overrides the source scenario seed.
             case = deepcopy(scenario.definition)
             case["simulation"]["seed"] = seed
-            result = run_scenario(Scenario(case, scenario.network), measurement=experiment.definition.get("resilience"))
+            if policy_factory is None:
+                result = run_scenario(Scenario(case, scenario.network), measurement=experiment.definition.get("resilience"))
+            else:
+                env = SupplyChainEnv(Scenario(case, scenario.network), actor=actor,
+                                     measurement=experiment.definition.get("resilience"),
+                                     run_scripted_actions=run_scripted_actions)
+                env.reset(seed)
+                record = drive_policy(env, policy_factory(env.describe()), decision_interval)
+                episodes.append(record)
+                result = env._completed_result()
             name = case["name"]
             realized = result["scenario_disruptions"]
             fingerprint = _sha(realized["windows"])
@@ -329,7 +363,9 @@ def run_experiment(experiment):
          **summarize([row[key] for row in pairs if row["scenario"] == name])}
         for name in names if name != baseline for key in METRICS
     ]
-    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment), schedules, sourcing_audits, resilience_reports)
+    manifest = _manifest(experiment)
+    manifest["execution"] = execution
+    return ExperimentResult(runs, summary, pairs, paired_summary, manifest, schedules, sourcing_audits, resilience_reports, episodes)
 
 
 def write_results(result, output_dir):
@@ -366,6 +402,10 @@ def write_results(result, output_dir):
         for report in result.resilience_reports:
             for row in report["bins"]:
                 writer.writerow({"scenario": report["scenario"], "seed": report["seed"], **row})
+    if result.episodes:
+        with (output_dir / "episodes.jsonl").open("w", encoding="utf-8") as stream:
+            for episode in result.episodes:
+                stream.write(json.dumps(episode, allow_nan=False) + "\n")
     # Write manifest last, so its presence indicates the CSVs were exported.
     (output_dir / "manifest.json").write_text(
         json.dumps(result.manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8")
