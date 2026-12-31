@@ -2,12 +2,13 @@
 
 Living engineering record for reproducing the testbed, explaining design choices, and tracking validation evidence. This document records what was actually implemented and observed, separately from proposed work. It is not a claim of scientific validation of the complete environment.
 
-## Status — 2026-12-30
+## Status — 2026-12-31
 
-- Three deterministic experiments implemented: basic inventory, two-material manufacturing, and alternative sourcing.
+- Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
+- Expanded suite: 17 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- Next experiment: controlled supplier and transportation disruptions and recovery.
+- Next: configuration-driven infrastructure, independent metrics, and finer-grained event histories.
 - No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -94,7 +95,7 @@ Three controlled scenarios:
 | a2_first | A2 | 5 / 15 | A2 |
 | cost_reversed | A1 | 15 / 5 | A1 |
 
-The tests confirm that, under these conditions, the factory chooses the first eligible supplier by link creation order, does not split A orders, and does not switch based on the tested cost reversal. Per-supplier `demand_received` statistics establish the result; a repeatability test compares supplier orders and selected aggregate metrics. This agrees with the documented limitation that manufacturers do not yet use configurable supplier-selection policies. Disrupted-supplier behavior has not yet been tested.
+The tests confirm that, under these conditions, the factory chooses the first eligible supplier by link creation order, does not split A orders, and does not switch based on the tested cost reversal. Per-supplier `demand_received` statistics establish the result; a repeatability test compares supplier orders and selected aggregate metrics. This agrees with the documented limitation that manufacturers do not yet use configurable supplier-selection policies. Disrupted-supplier behavior is characterized in Experiment 4.
 
 Run:
 ```bash
@@ -105,12 +106,39 @@ python -m pytest -v
 ```
 Trace logging is optional on manufacturing and alternative sourcing; tests use the quiet default. Keep individual traces separate to avoid confusion with a previous run's simulation_trace.log.
 
+### Experiment 4 — Controlled disruptions and recovery (2026-12-31)
+
+Source: [disruptions.py](src/scsim/experiments/disruptions.py); [test_disruptions.py](tests/test_disruptions.py). Extracted `build_network()` from the alternative-sourcing experiment so the same network can be reused with explicit per-node and per-link settings; original `run_sim()` remains a 20-day experiment.
+
+Exact upstream [v0.5.1 source](https://github.com/SupplyChainSimulation/SupplyNetPy/tree/v0.5.1/src/SupplyNetPy/Components) inspected before implementation. Native scheduled disruptions reject new orders, but allow orders already accepted, shipments in transit, mining and ongoing manufacturing to proceed. No stock destruction is enabled. A scheduled disruption repeats after recovery plus the configured interval, so the experimental horizon is deliberately chosen to exclude the next disruption.
+
+**Controlled design:** identical five-node/four-link network; demand 5 units/day; 44-day horizon. Outage starts at time 12 and lasts 20 days (recovery at 32). Snapshots are taken at times 12, 32 and 44, immediately before events at those times; the identical no-disruption case provides the control. Snapshot data copies cumulative order, fulfillment, lost-sales, blocked-order and production counters, node/link states, and factory/retailer physical inventory.
+
+| Scenario | Outage | Customer units delivered (of 220) | Lost units | Manufactured units |
+|---|---|---:|---:|---:|
+| control | None | 220 | 0 | 200 |
+| supplier_failure | A1 | 220 | 0 | 200 |
+| link_failure | LA1 | 220 | 0 | 200 |
+| both_suppliers | A1 and A2 | 180 | 40 | 150 |
+
+Observed single-failure cases switch to A2 during the outage (200 material A units ordered from A2 over the complete run) and return to A1 on recovery. When both A suppliers fail, no new raw-material orders are sent to A1, A2 or B1 during the disruption. Previously planned production still completes: cumulative production rises from 40 at time 12 to 80 at time 32; customer service remains 160/160 units through time 32. By time 44 cumulative production is 150 and customer service 180/220. Thus lost sales occur in the post-outage recovery interval even though the supplier status is restored. The factory records 5 blocked attempts / 300 requested units; blocked attempts are not unique unmet customer orders.
+
+**Validation:** 9 new cases, 17 total tests passed in an independent Python 3.12.16 environment using published SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7 and pytest 9.2.0 (NumPy 2.3.5 and Matplotlib 3.10.8 in that environment differ from the workstation lock). Exact scenario outcomes were added to tests and rerun successfully. The developer's editable fork and full lock-file environment still need to run this expanded suite. No backend modification was made.
+
+```bash
+python -m scsim.experiments.disruptions
+python -m scsim.experiments.disruptions both_suppliers --trace > disruption_trace.txt 2>&1
+python -m pytest -v
+```
+
+The CLI emits JSON phase snapshots. With `--trace`, capture both stdout and stderr as above: the native `simulation_trace.log` is reopened for each incremental simulation phase and contains only the final phase. Trace and phase snapshots are sufficient for these characterization tests, not yet continuous event history or a general disruption scheduler. Random disruptions, physical destruction, interrupted in-flight shipments and permanent capacity loss remain separate experiments.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
 
 - `inventory.on_hand`/log "on hand" appears to include outstanding orders; distinguish inventory position from physical `inventory.level`.
-- `avg_available_inv` was zero in both early traces despite positive stock; investigate the aggregate implementation and prefer validated per-node time-weighted measurements.
+- `avg_available_inv` was zero in both early traces despite positive stock. Inspection of the v0.5.1 implementation confirms it only uses sites with recorded instantaneous inventory samples (`record_inv_levels=True`); prefer validated per-node time-weighted measurements.
 - Aggregate available inventory combines unlike items; do not interpret raw inputs and finished units as interchangeable.
 - Aggregate demand and cost-per-item can combine internal procurement, raw materials and external customer orders. For meaningful external service metrics, separate these flows.
 - Manufacturing aggregate revenue (5300) minus external sales (100 x 30 = 3000) equals internal purchases (2300). Internal transfer accounting appears included in revenue and costs; reported profit is not automatically equivalent to consolidated accounting profit or cash flow.
@@ -137,7 +165,7 @@ These are observations or open engineering questions, not established defects un
 - [x] Native manufacturing example, repeatability and manual BOM/product conservation.
 - [x] Alternative supplier selection characterization.
 - [x] Establish editable fork baseline; regression tests passed.
-- [ ] Controlled supplier failure, link failure, and simultaneous A-supplier failure; compare with no-disruption baseline and observe recovery.
+- [x] Controlled supplier failure, link failure, and simultaneous A-supplier failure; compare with no-disruption baseline and observe recovery (published 0.5.1 validated; workstation rerun pending).
 - [ ] Automate production/material/transit conservation and independent economic accounting.
 - [ ] Implement configuration loading and a backend adapter.
 - [ ] Build a reference network with three suppliers, three factories, three warehouses and four retailers; refine topology according to available infrastructure data.
@@ -163,5 +191,6 @@ These are observations or open engineering questions, not established defects un
 |---|---|
 | 2026-12-29 | Initialized project skeleton, smoke test and verified dependency versions; captured lock file. Implemented basic inventory, manufacturing and alternative sourcing experiments. Developer ran the tests and provided traces for manual reconciliation. |
 | 2026-12-30 | Forked and cloned upstream SupplyNetPy at v0.5.1, installed editable checkout, developer reported all seven tests passing. Updated this living record with rationale and validation boundaries. |
+| 2026-12-31 | Extracted the reusable alternative-sourcing network builder and added deterministic disruptions, phase snapshots and regression tests. Independent published-package run: 17 passed; both-supplier outage produces delayed lost sales after recovery. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
