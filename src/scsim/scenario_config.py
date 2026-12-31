@@ -13,7 +13,7 @@ import SupplyNetPy.Components as scm
 
 from scsim.network_config import (
     ConfigError, SUMMARY_KEYS, UniqueLoader, build_network, fields,
-    load_config, number, validate,
+    load_config, number, validate, validate_seed,
 )
 
 
@@ -38,9 +38,7 @@ def _validate(definition, network):
     horizon = simulation["duration"]
     number(horizon, "scenario.simulation.duration", True)
     if "seed" in simulation:
-        seed = simulation["seed"]
-        if type(seed) is not int or seed < 0:
-            raise ConfigError("scenario.simulation.seed: expected nonnegative integer")
+        validate_seed(simulation["seed"], "scenario.simulation.seed")
 
     validate(network)
     targets = {kind: {item["id"] for item in network[kind + "s"]}
@@ -138,7 +136,8 @@ def build_scenario(scenario):
             f"{kind}_recovery_time": recovery,
         }
     return build_network(scenario.network, env=env,
-                         node_options=options["node"], link_options=options["link"])
+                         node_options=options["node"], link_options=options["link"],
+                         seed=scenario.definition["simulation"].get("seed"))
 
 
 def snapshot(network):
@@ -200,6 +199,7 @@ def snapshot(network):
         "time": network["env"].now,
         "num_of_facilities": network.get("num_of_facilities", network["num_of_nodes"]),
         "facilities": facilities,
+        "random_streams": network["random_streams"].statistics(),
         "summary": {key: network[key] for key in SUMMARY_KEYS},
         "nodes": nodes,
         "links": links,
@@ -220,7 +220,7 @@ def run_scenario(scenario, *, logging=False):
         scm.simulate_sc_net(network, sim_time=at, logging=logging)
         snapshots[name] = snapshot(network)
     network["scenario_name"] = definition["name"]
-    network["scenario_seed"] = definition["simulation"].get("seed")
+    network["scenario_seed"] = network["random_seed"]
     network["scenario_snapshots"] = snapshots
     return network
 

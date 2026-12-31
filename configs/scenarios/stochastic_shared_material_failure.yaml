@@ -1,0 +1,7 @@
+schema_version: 1
+name: stochastic_shared_material_failure
+network: ../stochastic_reference.yaml
+simulation: {duration: 60, seed: 42}
+checkpoints: {before: 20, during: 40, recovery: 50, after: 60}
+disruptions:
+  - {target_type: node, target: B1, start: 20, duration: 30}

@@ -1,18 +1,16 @@
-"""Load version-1 deterministic network configurations for SupplyNetPy."""
+"""Load version-1 network configurations for SupplyNetPy."""
 import argparse
 from copy import deepcopy
 from graphlib import CycleError, TopologicalSorter
 import json
-import math
 from pathlib import Path
 
 import simpy
 import yaml
 import SupplyNetPy.Components as scm
 
-
-class ConfigError(ValueError):
-    """Invalid or unsupported network definition."""
+from scsim.config_validation import ConfigError, fields, number, validate_seed
+from scsim.distributions import StreamRegistry, validate_distribution
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -25,21 +23,6 @@ class UniqueLoader(yaml.SafeLoader):
                 raise ConfigError(f"Invalid or duplicate YAML key: {key!r}")
             result[key] = self.construct_object(value_node, deep=deep)
         return result
-
-
-def fields(value, required, context, optional=()):
-    if not isinstance(value, dict):
-        raise ConfigError(f"{context}: expected mapping")
-    missing = set(required) - value.keys()
-    unknown = value.keys() - set(required) - set(optional)
-    if missing or unknown:
-        raise ConfigError(f"{context}: missing {sorted(missing)}, unknown {sorted(unknown)}")
-
-
-def number(value, context, positive=False):
-    if (type(value) not in (int, float) or not math.isfinite(value)
-            or value < 0 or (positive and value == 0)):
-        raise ConfigError(f"{context}: invalid numeric value {value!r}")
 
 
 INVENTORY_TYPES = ("warehouse", "distributor", "retailer")
@@ -55,7 +38,9 @@ def validate(config):
            "network", ("materials", "products", "facilities"))
     if type(config["schema_version"]) is not int or config["schema_version"] != 1:
         raise ConfigError("Unsupported schema_version; expected 1")
-    fields(config["simulation"], ("duration",), "simulation")
+    fields(config["simulation"], ("duration",), "simulation", ("seed",))
+    if "seed" in config["simulation"]:
+        validate_seed(config["simulation"]["seed"])
     number(config["simulation"]["duration"], "simulation.duration", True)
     schemas = {
         "materials": "name extraction_quantity extraction_time mining_cost cost",
@@ -108,6 +93,8 @@ def validate(config):
                         raise ConfigError(f"{context}: only ss replenishment supported")
                     number(value["s"], context)
                     number(value["S"], context)
+                elif key in ("lead_time", "order_interval", "order_quantity"):
+                    validate_distribution(value, f"{context}.{key}")
                 else:
                     number(value, f"{context}.{key}", key in (
                         "capacity", "extraction_quantity", "extraction_time",
@@ -244,7 +231,7 @@ def constant(value):
     return lambda: value
 
 
-def build_network(config, *, env=None, node_options=None, link_options=None):
+def build_network(config, *, env=None, node_options=None, link_options=None, seed=None):
     """Create a fresh backend network without changing the input definition.
 
     Optional trusted Python constructor options are used by the scenario adapter;
@@ -252,6 +239,8 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     """
     validate(config)
     config = deepcopy(config)
+    effective_seed = config["simulation"].get("seed") if seed is None else seed
+    streams = StreamRegistry(effective_seed)
     materials = {item["id"]: scm.RawMaterial(**native(item))
                  for item in config.get("materials", [])}
     products = {item["id"]: item for item in config.get("products", [])}
@@ -291,14 +280,14 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     links = []
     for item in config["links"]:
         record = native(item)
-        record["lead_time"] = constant(record["lead_time"])
+        record["lead_time"] = streams.model(record["lead_time"], "link", item["id"], "lead_time")
         record.update((link_options or {}).get(item["id"], {}))
         links.append(record)
     demands = []
     for item in config["demands"]:
         record = native(item)
-        record["order_arrival_model"] = constant(record.pop("order_interval"))
-        record["order_quantity_model"] = constant(record.pop("order_quantity"))
+        record["order_arrival_model"] = streams.model(record.pop("order_interval"), "demand", item["id"], "order_interval")
+        record["order_quantity_model"] = streams.model(record.pop("order_quantity"), "demand", item["id"], "order_quantity")
         demands.append(record)
     # In a multi-stage network construct native nodes before creating links,
     # so a producing factory can advertise its output as a downstream input.
@@ -329,6 +318,9 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
         nodes = instances
     # List order is intentional: native factory sourcing depends on link order.
     network = scm.create_sc_net(nodes=nodes, links=links, demands=demands, env=env)
+    streams.arm()
+    network["random_seed"] = effective_seed
+    network["random_streams"] = streams
     network["node_skus"] = {item["id"]: node_sku(item) for item in config["nodes"]}
     network["facilities"] = {
         item["id"]: {"name": item["name"],
@@ -341,9 +333,9 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     return network
 
 
-def run_config(config, *, logging=False):
+def run_config(config, *, logging=False, seed=None):
     """Run a fresh network for the configured horizon; return native results."""
-    return scm.simulate_sc_net(build_network(config),
+    return scm.simulate_sc_net(build_network(config, seed=seed),
                                sim_time=config["simulation"]["duration"], logging=logging)
 
 
@@ -363,7 +355,7 @@ def main():
         network = run_config(load_config(args.path), logging=args.trace)
     except (ConfigError, OSError) as exc:
         parser.error(str(exc))
-    print(json.dumps({key: network[key] for key in (*SUMMARY_KEYS, "num_of_facilities")}, indent=2,
+    print(json.dumps({key: network[key] for key in (*SUMMARY_KEYS, "num_of_facilities", "random_seed")}, indent=2,
                      default=lambda value: value.item()))
 
 

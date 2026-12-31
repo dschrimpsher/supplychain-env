@@ -38,14 +38,14 @@ print(result["fulfillment_received_by_customers"])
 
 Schema version 1 uses the following sections:
 
-- `simulation.duration`: positive simulation horizon (days in the examples).
+- `simulation.duration`: positive simulation horizon (days in the examples); optional `simulation.seed` is the default random seed.
 - `materials`: raw material IDs, extraction quantities/times, mining costs and prices.
 - `products`: manufacturing cost/time, batch size, sale price, and `bill_of_materials` mapping raw-material or intermediate-product IDs to required quantities per finished unit. Material/product IDs share one namespace; cyclic BOMs are rejected.
 - `nodes`: ordered descriptions of finite suppliers, infinite suppliers, factories, warehouses, distributors and retailers. Inventory sites specify capacity, initial inventory, costs and, where applicable, native `ss` replenishment thresholds.
-- `links`: ordered directed connections, cost per shipment/order and constant lead time. **Link order matters** for native factory sourcing.
-- `demands`: customer streams with target node, constant interarrival time and order quantity.
+- `links`: ordered directed connections, cost per shipment/order and scalar or distributed lead time. **Link order matters** for native factory sourcing.
+- `demands`: customer streams with target node, scalar or distributed interarrival time and order quantity.
 
-See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; empirical inputs, pooled capacity across SKUs, multiple outputs per production line, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
+See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic and stochastic demand/transport inputs; empirical dataset ingestion, stochastic production and disruptions, pooled capacity across SKUs, multiple outputs per production line and external decisions remain future work. The existing Python experiments remain independent regression controls.
 
 ## Configuration-driven scenarios
 
@@ -78,7 +78,7 @@ print(result["scenario_snapshots"]["after"]["summary"])
 
 Version 1 scenario rules:
 
-- `simulation.duration` overrides the network's default run horizon. Optional integer `seed` is recorded as metadata only; the current inputs are entirely deterministic. No seeded stochastic streams are implemented yet.
+- `simulation.duration` overrides the network's default run horizon. Optional nonnegative integer `seed` overrides the network seed. A seed is required at build time when any input is stochastic; deterministic inputs do not require one.
 - `disruptions` is optional (empty for a control). Each entry names a node, link or explicitly grouped facility and a positive absolute start time and duration, ending no later than the horizon. Multiple windows per target are supported, but must be separated by a positive gap. Native SupplyNetPy outages block new orders, not ongoing shipments, mining or production. No stock destruction or capacity changes are enabled.
 - `checkpoints` optionally maps names to distinct positive times within the horizon. Observations are immediately **before** events at the specified time, including a recovery at the horizon itself. If no checkpoint names the horizon, a `final` snapshot is added automatically.
 - Snapshots copy summary counters, node status/inventory/orders/production (where available), disruption counters for nodes and links, per-link order/receipt/backorder counts, per-demand stream order/fulfillment counts, and factories' input stocks and in-process flags; they are not a complete event history or final research observation API. Missing/non-finite inventory is represented as null.
@@ -173,5 +173,47 @@ python -m scsim.scenario_config configs/scenarios/multiproduct_sku_failure.yaml
 Checkpoint snapshots show grouped facility status and per-SKU stock, reserved capacity, inventory position, pending order count, and derived inbound outstanding/queued/in-transit units. The pipeline numbers use placed minus received minus dropped units, subtracting queued backorders for in-transit estimates; they are cumulative-counter reconciliations for unreset deterministic inventory lanes, not independent shipment tracking. Native node counts count SKU lanes; `num_of_facilities` separately counts physical facilities, grouping their member lanes. Facility-level status is active, inactive or partial.
 
 Tests also exercise different demand streams in a two-SKU retail facility and check component stock and BOM balances in all three scenarios. The adapter supports dedicated per-SKU capacity, not a shared storage/labor/transport resource, cross-SKU substitution, joint ordering, or multiple outputs per production line.
+
+## Stochastic demand and transportation
+
+Scalar settings remain valid. The link `lead_time`, demand `order_interval` and demand `order_quantity` fields also accept a mapping:
+
+```yaml
+simulation: {duration: 60, seed: 42}
+# Example input fields (time unit is days):
+# order_interval: {distribution: exponential, mean: 1}
+# order_quantity: {distribution: discrete_uniform, low: 3, high: 7}
+# lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}
+```
+
+| Distribution | Parameters |
+|---|---|
+| constant | value |
+| uniform | low, high |
+| discrete_uniform | low, high (inclusive integer bounds) |
+| triangular | low, mode, high |
+| exponential | mean |
+| empirical | values (nonempty list, equally likely sampling with replacement) |
+
+All values and bounds must be positive and finite, and ordered bounds/mode must be valid. Continuous quantity distributions generate fractional units; use discrete_uniform or integer empirical values for indivisible products. Empirical sampling accepts manually supplied data values, not a fitted distribution or an Excel import. Manufacturing/extraction durations and quantities remain constants in this version. Stochastic disruptions are not yet implemented.
+
+The adapter uses a fresh Python random.Random per entity/parameter with a stable SHA-256-derived seed (root seed, entity type, ID, field). Thus draws on a route do not consume the random numbers for customer demand, and changing the declaration order does not shift the RNG streams for existing IDs. Native constructor probes preview but do not consume the first simulated draw. The scenario seed overrides the network default. Every checkpoint records per-stream draw counts and SHA-256 sample-sequence digests; they help verify replay without retaining every draw. For formal reproducibility, record the Python, dependency and code versions; this does not promise cross-version bitwise identity. Per-link sequences are aligned by draw index, not business-order identity, so different policies may consume different numbers of transport draws. Demand streams remain paired when their parameters, IDs, horizon and seed are unchanged.
+
+[stochastic_reference.yaml](configs/stochastic_reference.yaml) is the synthetic 13-site reference network with exponential customer interarrival times, discrete-uniform quantities and triangular transport times. Run:
+
+```bash
+python -m scsim.network_config configs/stochastic_reference.yaml
+python -m scsim.scenario_config configs/scenarios/stochastic_control.yaml
+python -m scsim.scenario_config configs/scenarios/stochastic_shared_material_failure.yaml
+```
+
+| Seed | Scenario | Customer units demanded | Fulfilled | Lost |
+|---:|---|---:|---:|---:|
+| 42 | Control | 1283 | 1260 | 23 |
+| 42 | B1 failure (20–50) | 1283 | 1152 | 131 |
+| 43 | Control | 1330 | 1301 | 29 |
+| 43 | B1 failure (20–50) | 1330 | 1273 | 57 |
+
+Within each paired seed, demand is identical across disruption conditions; tests compare every customer's arrival and quantity fingerprints, including checkpoint values. These two example replications demonstrate deterministic replay, not a statistical estimate of resilience or empirical calibration. Independent replicated experiments and uncertainty summaries are later work.
 
 See [PROJECT_NOTES.md](PROJECT_NOTES.md) for the roadmap.

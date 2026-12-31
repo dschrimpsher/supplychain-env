@@ -1,0 +1,140 @@
+# Synthetic reference topology with independent random demand and transit streams.
+schema_version: 1
+simulation: {duration: 60, seed: 42}
+materials:
+  - {id: A, name: Material A, extraction_quantity: 150, extraction_time: 1, mining_cost: 1, cost: 2}
+  - {id: B, name: Material B, extraction_quantity: 150, extraction_time: 1, mining_cost: 1, cost: 3}
+products:
+  - id: P1
+    name: Finished product
+    manufacturing_cost: 5
+    manufacturing_time: 1
+    batch_size: 20
+    bill_of_materials: {A: 2, B: 1}
+    sell_price: 20
+nodes:
+  - {id: A1, name: Supplier A1, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: A}
+  - {id: A2, name: Supplier A2, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: A}
+  - {id: B1, name: Supplier B1, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: B}
+  - id: F1
+    name: Factory 1
+    node_type: factory
+    capacity: 240
+    initial_level: 100
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 100, S: 240}
+    product: P1
+    product_sell_price: 20
+  - id: F2
+    name: Factory 2
+    node_type: factory
+    capacity: 240
+    initial_level: 100
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 100, S: 240}
+    product: P1
+    product_sell_price: 20
+  - id: F3
+    name: Factory 3
+    node_type: factory
+    capacity: 240
+    initial_level: 100
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 100, S: 240}
+    product: P1
+    product_sell_price: 20
+  - id: W1
+    name: Warehouse 1
+    node_type: warehouse
+    capacity: 140
+    initial_level: 80
+    inventory_holding_cost: 0.05
+    replenishment: {type: ss, s: 60, S: 140}
+    product_buy_price: 20
+    product_sell_price: 25
+  - id: W2
+    name: Warehouse 2
+    node_type: warehouse
+    capacity: 140
+    initial_level: 80
+    inventory_holding_cost: 0.05
+    replenishment: {type: ss, s: 60, S: 140}
+    product_buy_price: 20
+    product_sell_price: 25
+  - id: W3
+    name: Warehouse 3
+    node_type: warehouse
+    capacity: 140
+    initial_level: 80
+    inventory_holding_cost: 0.05
+    replenishment: {type: ss, s: 60, S: 140}
+    product_buy_price: 20
+    product_sell_price: 25
+  - id: R1
+    name: Retailer 1
+    node_type: retailer
+    capacity: 40
+    initial_level: 20
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 20, S: 40}
+    product_buy_price: 25
+    product_sell_price: 30
+  - id: R2
+    name: Retailer 2
+    node_type: retailer
+    capacity: 40
+    initial_level: 20
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 20, S: 40}
+    product_buy_price: 25
+    product_sell_price: 30
+  - id: R3
+    name: Retailer 3
+    node_type: retailer
+    capacity: 40
+    initial_level: 20
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 20, S: 40}
+    product_buy_price: 25
+    product_sell_price: 30
+  - id: R4
+    name: Retailer 4
+    node_type: retailer
+    capacity: 40
+    initial_level: 20
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 20, S: 40}
+    product_buy_price: 25
+    product_sell_price: 30
+links:
+  # Primary first, secondary second, shared B source last.
+  - {id: L_A1_F1, source: A1, sink: F1, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_A2_F1, source: A2, sink: F1, cost: 8, lead_time: {distribution: triangular, low: 1.5, mode: 3, high: 4.5}}
+  - {id: L_B1_F1, source: B1, sink: F1, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_A2_F2, source: A2, sink: F2, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_A1_F2, source: A1, sink: F2, cost: 8, lead_time: {distribution: triangular, low: 1.5, mode: 3, high: 4.5}}
+  - {id: L_B1_F2, source: B1, sink: F2, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_A1_F3, source: A1, sink: F3, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_A2_F3, source: A2, sink: F3, cost: 8, lead_time: {distribution: triangular, low: 1.5, mode: 3, high: 4.5}}
+  - {id: L_B1_F3, source: B1, sink: F3, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  # Each warehouse has a primary factory and an alternative.
+  - {id: L_F1_W1, source: F1, sink: W1, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_F2_W1, source: F2, sink: W1, cost: 8, lead_time: {distribution: triangular, low: 1.5, mode: 3, high: 4.5}}
+  - {id: L_F2_W2, source: F2, sink: W2, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_F3_W2, source: F3, sink: W2, cost: 8, lead_time: {distribution: triangular, low: 1.5, mode: 3, high: 4.5}}
+  - {id: L_F3_W3, source: F3, sink: W3, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_F1_W3, source: F1, sink: W3, cost: 8, lead_time: {distribution: triangular, low: 1.5, mode: 3, high: 4.5}}
+  # Retailers 1 and 4 share warehouse 1; each retailer has an alternative.
+  - {id: L_W1_R1, source: W1, sink: R1, cost: 3, lead_time: {distribution: triangular, low: 0.5, mode: 1, high: 1.5}}
+  - {id: L_W2_R1, source: W2, sink: R1, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_W2_R2, source: W2, sink: R2, cost: 3, lead_time: {distribution: triangular, low: 0.5, mode: 1, high: 1.5}}
+  - {id: L_W3_R2, source: W3, sink: R2, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_W3_R3, source: W3, sink: R3, cost: 3, lead_time: {distribution: triangular, low: 0.5, mode: 1, high: 1.5}}
+  - {id: L_W1_R3, source: W1, sink: R3, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+  - {id: L_W1_R4, source: W1, sink: R4, cost: 3, lead_time: {distribution: triangular, low: 0.5, mode: 1, high: 1.5}}
+  - {id: L_W2_R4, source: W2, sink: R4, cost: 5, lead_time: {distribution: triangular, low: 1, mode: 2, high: 3}}
+demands:
+  - {id: D1, name: Customers 1, demand_node: R1, order_interval: {distribution: exponential, mean: 1}, order_quantity: {distribution: discrete_uniform, low: 3, high: 7}}
+  - {id: D2, name: Customers 2, demand_node: R2, order_interval: {distribution: exponential, mean: 1}, order_quantity: {distribution: discrete_uniform, low: 2, high: 6}}
+  - {id: D3, name: Customers 3, demand_node: R3, order_interval: {distribution: exponential, mean: 1}, order_quantity: {distribution: discrete_uniform, low: 3, high: 7}}
+  - {id: D4, name: Customers 4, demand_node: R4, order_interval: {distribution: exponential, mean: 1}, order_quantity: {distribution: discrete_uniform, low: 4, high: 8}}

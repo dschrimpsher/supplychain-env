@@ -5,11 +5,11 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 93 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 116 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Next: stochastic inputs, independent metrics, and action/qualification boundaries.
-- No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Next: replicated experiment runner, stochastic production/disruption semantics, and independent metrics.
+- No large-network performance benchmarks, formal stochastic replication studies, or external decision integration have been validated yet. Seeded replay and paired demand are verified.
 
 ## 1. Purpose and scope
 
@@ -261,6 +261,33 @@ python -m scsim.scenario_config configs/scenarios/multiproduct_sku_failure.yaml
 python -m pytest -v
 ```
 
+### Experiment 10 — Seeded stochastic inputs and paired demand (2026-12-31)
+
+Source: [distributions.py](src/scsim/distributions.py), [config_validation.py](src/scsim/config_validation.py), [stochastic_reference.yaml](configs/stochastic_reference.yaml), [test_stochastic.py](tests/test_stochastic.py). Extended network and scenario adapters without a backend or dependency change.
+
+Network lead_time, demand order_interval and order_quantity now accept a positive scalar or a distribution mapping (constant, continuous uniform, discrete inclusive uniform, triangular, exponential, empirical values sampled with replacement). Inputs are validated for positive finite support and ordered bounds. Existing scalar YAMLs are unchanged and require no seed. Stochastic runs require an explicit nonnegative root seed, supplied by the network or overridden by the scenario. Extraction and manufacturing durations remain numeric in the pinned backend; stochastic production, time-varying/correlated distributions, stochastic disruptions and empirical file ingestion remain future work.
+
+Every entity/field is assigned an isolated random.Random generator derived with SHA-256 from a versioned namespace, root seed, entity kind, ID and parameter. No global RNG seeding; separate streams prevent additional transport draws from altering demand. Native constructor probes obtain a preview while restoring RNG state, so not even repeated validation consumes a simulated draw. Generators are armed after native construction and fresh for each build. Checkpoints expose draw counts and a SHA-256 digest of each stream's sample sequence, allowing comparison without storing all samples. Digests include every actual callback draw (including a demand interval used to schedule the next arrival). Per-link random streams match by draw index, not individual business-order identity if a policy changes shipment counts. Preserve the interpreter, dependency and code revisions for formal repeatability; bitwise equivalence across versions is not asserted.
+
+The 13-site reference topology now has a stochastic variant with independent exponential interarrival times (mean 1 day), inclusive discrete-uniform quantities centered at each original daily order size, and triangular transport times (0.5x to 1.5x of original lead time, mode at original). Inputs are synthetic rather than empirically calibrated. The two scenarios reference the same stochastic network and use the same seed for paired comparisons.
+
+| Seed | Scenario | Demand orders / units | Fulfilled orders / units | Lost units |
+|---:|---|---:|---:|---:|
+| 42 | Control | 254 / 1283 | 250 / 1260 | 23 |
+| 42 | Shared B1 failure (20–50) | 254 / 1283 | 233 / 1152 | 131 |
+| 43 | Control | 258 / 1330 | 253 / 1301 | 29 |
+| 43 | Shared B1 failure (20–50) | 258 / 1330 | 248 / 1273 | 57 |
+
+For seed 42 the test compares all four demand streams' interarrival and quantity fingerprints and per-stream demand counts at every checkpoint across control and disruption. Both seeds reproduce identical demand totals within each pair; results differ across seeds. The example results are individual realizations, not a statistical comparison or claim of calibrated fidelity. A formal study must use multiple paired replicates and report uncertainty.
+
+Independent validation: 116 passed (93 existing + 23 new) on Python 3.12.16, published SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, pytest 9.2.0, NumPy 2.3.5 and Matplotlib 3.10.8. Tests cover distribution validation, independent streams and probe behavior, seed precedence/fresh builds, exact replay and paired demand. Native backend unchanged. Workstation rerun pending.
+
+```bash
+python -m scsim.scenario_config configs/scenarios/stochastic_control.yaml
+python -m scsim.scenario_config configs/scenarios/stochastic_shared_material_failure.yaml
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -301,7 +328,9 @@ These are observations or open engineering questions, not established defects un
 - [x] Characterize and implement direct factory-to-factory component flow; validate three-stage manufacturing.
 - [x] Support intermediate-product warehousing and distinct stocked SKUs within grouped physical facilities.
 - [ ] Model pooled storage, labor/transport capacity and other cross-SKU interactions where required; validate deeper industrial networks.
-- [ ] Implement seeded stochastic demand, lead times and production distributions; validate repeatability.
+- [x] Implement seeded stochastic demand/lead-time distributions and verify independent stream replay.
+- [ ] Extend stochastic inputs to manufacturing/extraction times and disruption schedules.
+- [ ] Implement a replication runner for paired scenarios and uncertainty summaries.
 - [ ] Model candidate supplier qualification/activation and deactivation as auditable, authorized decisions; distinguish these from automatic failover.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
@@ -331,5 +360,6 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Built 13-site/23-link network and three scenarios, added route/customer counters, validated failover and common-material cascade; 68 tests passed independently. |
 | 2026-12-31 | Implemented direct multi-stage component manufacturing and dormant eligible reserve source, with physical balance tests; 76 passed independently. |
 | 2026-12-31 | Added multi-SKU physical facility groups, typed component warehouse routing and facility/SKU-level outages; 93 tests passed independently. |
+| 2026-12-31 | Implemented independent seeded demand/transport streams, distribution validation and paired stochastic reference scenarios; 116 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

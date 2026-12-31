@@ -1,0 +1,6 @@
+schema_version: 1
+name: stochastic_control
+network: ../stochastic_reference.yaml
+simulation: {duration: 60, seed: 42}
+checkpoints: {before: 20, during: 40, recovery: 50, after: 60}
+disruptions: []
