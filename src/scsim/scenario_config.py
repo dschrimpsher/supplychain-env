@@ -148,6 +148,8 @@ def snapshot(network):
             "inventory": inventory,
             "orders_received": getattr(stats, "demand_received", None),
             "production": getattr(stats, "total_products_manufactured", None),
+            "raw_inventory": getattr(node, "raw_inventory_counts", None),
+            "production_in_progress": getattr(node, "production_cycle", None),
             "blocked": getattr(stats, "blocked", None),
             "disruptions": getattr(stats, "disruptions", None),
             "disrupted_time": getattr(stats, "disrupted_time", None),
@@ -156,7 +158,8 @@ def snapshot(network):
         key: {"status": link.status, "disruptions": link.stats.disruptions,
               "disrupted_time": link.stats.disrupted_time,
               "orders_placed": link.stats.demand_placed,
-              "fulfillment_received": link.stats.fulfillment_received}
+              "fulfillment_received": link.stats.fulfillment_received,
+              "backorders": link.stats.backorder}
         for key, link in network["links"].items()
     }
     demands = {

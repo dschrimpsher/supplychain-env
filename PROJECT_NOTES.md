@@ -5,10 +5,10 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 68 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 76 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Next: deeper manufacturing stages, independent metrics, and finer-grained event histories.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Next: component warehousing, independent metrics, and action/qualification boundaries.
 - No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -203,6 +203,37 @@ python -m scsim.scenario_config configs/scenarios/reference_shared_material_fail
 python -m pytest -v
 ```
 
+### Experiment 8 — Intermediate products and reserve component factory (2026-12-31)
+
+Source: [multistage_manufacturing.yaml](configs/multistage_manufacturing.yaml), [network_config.py](src/scsim/network_config.py), [scenario_config.py](src/scsim/scenario_config.py), [test_multistage_manufacturing.py](tests/test_multistage_manufacturing.py).
+
+The earlier limitation was at the native manufacturer input interface, not the SimPy event engine. The upstream complex bakery example has only one actual Manufacturer: flour, sugar and yeast sites are modeled as infinite suppliers; downstream distributors stock bread without transforming it. For direct component flow, version-1 BOMs now reference either raw material IDs or intermediate product IDs. The adapter constructs a RawMaterial descriptor for each intermediate product, attaches it to each producing native Manufacturer before links are created, and uses the descriptor in downstream Product BOMs. This exposes the upstream factory's actual stock to native ordering, inventory depletion, production and recovery logic. The descriptor is metadata, not a second stock pool or infinite supplier; no extraction process is introduced. Actual purchase costs use the source site's sell price rather than the descriptor's nominal unit cost. No fork changes were required.
+
+The loader validates disjoint product/material IDs, acyclic BOM dependencies, valid input types, complete supplier coverage, and appropriate incoming products. A predecessor may be a finite raw-material supplier or a factory producing the needed component. Factories have one output SKU; component warehouses, multi-SKU inventory sites and arbitrary topology mutation remain unimplemented.
+
+The seven-site/eight-link fixture has 2 raw-material suppliers, 2 competing C1 component factories, a C2 subassembly factory, a P1 final assembly factory and one retailer. BOM per unit: C1 consumes 2 A; C2 consumes 2 C1 and 1 B; P1 consumes 1 C2 and 1 B. 300 customer units are demanded over 60 days. F2 starts with reserve stock and is eligible, but unused in the control.
+
+| Metric | Control | F1 outage (12–32) |
+|---|---:|---:|
+| Customer units fulfilled | 300 | 300 |
+| C1 units produced by F1 | 880 | 480 |
+| C1 units produced by reserve F2 | 0 | 480 |
+| C1 units ordered from reserve F2 | 0 | 240 |
+| C2 units manufactured | 360 | 360 |
+| P1 units manufactured | 300 | 300 |
+
+F2 receives no component orders in the control. It is used during the F1 outage; after recovery F3 returns to F1. This demonstrates automatic failover to a pre-existing qualified source, distinct from a candidate supplier that must be enabled, contracted or qualified through an authorized action. The latter should be included in future governance/decision interface design, including approval, onboarding delays/cost and audit history; adding new live nodes/links has not been validated.
+
+Checkpoint snapshots now include input material counts, production-in-progress flags and link backorders. Tests reconcile both scenarios at the final cutoff: all C1 dispatched units balance upstream finished stock/production; C1 and B receipts balance C2 production/remaining inputs, C2 and B receipts balance P1 production/remaining inputs, and final assembly and retail finished stocks balance with deliveries. F3/F4 have no batch in process at the cutoff, and their outgoing shipments each have 20 units in transit (zero queued backorders on these links). These are selected physical balances, not a general independent WIP or consolidated accounting system.
+
+Independent validation: 76 passed (68 existing, with the obsolete factory-to-factory rejection test updated to reject wrong inputs, + 8 new) against Python 3.12.16, published SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, pytest 9.2.0, NumPy 2.3.5 and Matplotlib 3.10.8. No backend or dependency changes. Workstation rerun pending.
+
+```bash
+python -m scsim.scenario_config configs/scenarios/multistage_control.yaml
+python -m scsim.scenario_config configs/scenarios/multistage_component_failure.yaml
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -240,7 +271,9 @@ These are observations or open engineering questions, not established defects un
 - [x] Implement version-1 deterministic network configuration loading and backend adapter.
 - [x] Implement version-1 scenario loader and replayable explicit node/link disruption schedules.
 - [x] Build a reference network with three suppliers, three factories, three warehouses and four retailers.
-- [ ] Characterize/design a multi-stage manufacturing and component-flow adapter; support distinct stocked SKUs and validate deeper industrial networks.
+- [x] Characterize and implement direct factory-to-factory component flow; validate three-stage manufacturing.
+- [ ] Support intermediate-product warehousing and multiple stocked SKUs; validate deeper industrial networks.
+- [ ] Model candidate supplier qualification/activation and deactivation as auditable, authorized decisions; distinguish these from automatic failover.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
@@ -253,7 +286,7 @@ These are observations or open engineering questions, not established defects un
 - Native non-destructive disruptions leave existing shipments and in-progress manufacturing running; what semantics are needed for additional disruption types?
 - Can external decisions be submitted without competing autonomous replenishment or production logic?
 - Which per-node and per-link counters support full conservation and economic reconciliation?
-- How should the adapter model intermediate products and multiple SKUs? Native 0.5.1 manufacturing expects raw-material supplier inputs; direct factory-to-factory inputs are rejected by the version-1 loader. Topology reconfiguration and incremental decision semantics remain open.
+- How should the adapter model component warehousing and multi-SKU inventory? Direct factory-to-factory component flow now works through the adapter; dynamic topology changes, qualification/activation and incremental decision semantics remain open.
 - What empirical data, infrastructure schema, measurement definitions and licenses will be available?
 - No project license selected yet; preserve upstream license notices and choose the project's license before broader distribution.
 
@@ -267,5 +300,6 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Implemented versioned YAML network loader, three synthetic fixtures, CLI and regression/validation tests; 35 passed independently. |
 | 2026-12-31 | Implemented YAML scenario loader and one-shot native node/link schedules; 57 tests passed independently. |
 | 2026-12-31 | Built 13-site/23-link network and three scenarios, added route/customer counters, validated failover and common-material cascade; 68 tests passed independently. |
+| 2026-12-31 | Implemented direct multi-stage component manufacturing and dormant eligible reserve source, with physical balance tests; 76 passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

@@ -1,0 +1,7 @@
+schema_version: 1
+name: multistage_component_failure
+network: ../multistage_manufacturing.yaml
+simulation: {duration: 60, seed: 42}
+checkpoints: {before: 12, during: 32, after: 60}
+disruptions:
+  - {target_type: node, target: F1, start: 12, duration: 20}

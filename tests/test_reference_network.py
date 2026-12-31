@@ -109,12 +109,12 @@ def test_reference_repeatability(name):
 def test_missing_material_supplier_is_rejected_before_run():
     definition = config()
     definition["links"] = [link for link in definition["links"] if link["id"] != "L_B1_F1"]
-    with pytest.raises(ConfigError, match="missing raw-material suppliers"):
+    with pytest.raises(ConfigError, match="missing raw-material or component suppliers"):
         build_network(definition)
 
 
-def test_factory_to_factory_input_rejected_until_backend_support():
+def test_factory_input_not_on_bom_is_rejected():
     definition = config()
     next(link for link in definition["links"] if link["id"] == "L_A1_F1")["source"] = "F2"
-    with pytest.raises(ConfigError, match="factory inputs must be raw-material suppliers"):
+    with pytest.raises(ConfigError, match="not in bill of materials"):
         build_network(definition)

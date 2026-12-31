@@ -1,0 +1,6 @@
+schema_version: 1
+name: multistage_control
+network: ../multistage_manufacturing.yaml
+simulation: {duration: 60, seed: 42}
+checkpoints: {before: 12, during: 32, after: 60}
+disruptions: []

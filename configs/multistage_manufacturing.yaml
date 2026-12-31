@@ -1,0 +1,88 @@
+# Synthetic three-stage manufacturing network. Two component factories
+# provide alternative sources of C1; final manufacturing uses C2 and B.
+schema_version: 1
+simulation: {duration: 60}
+materials:
+  - {id: A, name: Material A, extraction_quantity: 200, extraction_time: 1, mining_cost: 1, cost: 2}
+  - {id: B, name: Material B, extraction_quantity: 200, extraction_time: 1, mining_cost: 1, cost: 3}
+products:
+  - id: P1
+    name: Finished product
+    manufacturing_cost: 5
+    manufacturing_time: 1
+    batch_size: 10
+    bill_of_materials: {C2: 1, B: 1}
+    sell_price: 40
+  - id: C2
+    name: Subassembly
+    manufacturing_cost: 3
+    manufacturing_time: 1
+    batch_size: 20
+    bill_of_materials: {C1: 2, B: 1}
+    sell_price: 25
+  - id: C1
+    name: Component
+    manufacturing_cost: 2
+    manufacturing_time: 1
+    batch_size: 40
+    bill_of_materials: {A: 2}
+    sell_price: 8
+nodes:
+  - {id: S1, name: Supplier A, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: A}
+  - {id: S2, name: Supplier B, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: B}
+  - id: F1
+    name: Primary component factory
+    node_type: factory
+    capacity: 400
+    initial_level: 160
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 100, S: 400}
+    product: C1
+    product_sell_price: 8
+  - id: F2
+    name: Reserve component factory
+    node_type: factory
+    capacity: 400
+    initial_level: 160
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 100, S: 400}
+    product: C1
+    product_sell_price: 8
+  - id: F3
+    name: Subassembly factory
+    node_type: factory
+    capacity: 160
+    initial_level: 60
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 40, S: 160}
+    product: C2
+    product_sell_price: 25
+  - id: F4
+    name: Final assembly factory
+    node_type: factory
+    capacity: 60
+    initial_level: 40
+    inventory_holding_cost: 0.02
+    replenishment: {type: ss, s: 40, S: 60}
+    product: P1
+    product_sell_price: 40
+  - id: R1
+    name: Retailer
+    node_type: retailer
+    capacity: 40
+    initial_level: 40
+    inventory_holding_cost: 0.2
+    replenishment: {type: ss, s: 20, S: 40}
+    product_buy_price: 40
+    product_sell_price: 50
+links:
+  - {id: L_S1_F1, source: S1, sink: F1, cost: 5, lead_time: 2}
+  - {id: L_S1_F2, source: S1, sink: F2, cost: 5, lead_time: 2}
+  - {id: L_F1_F3, source: F1, sink: F3, cost: 5, lead_time: 2}
+  - {id: L_F2_F3, source: F2, sink: F3, cost: 8, lead_time: 3}
+  - {id: L_S2_F3, source: S2, sink: F3, cost: 5, lead_time: 2}
+  - {id: L_F3_F4, source: F3, sink: F4, cost: 5, lead_time: 2}
+  - {id: L_S2_F4, source: S2, sink: F4, cost: 5, lead_time: 2}
+  - {id: L_F4_R1, source: F4, sink: R1, cost: 5, lead_time: 1}
+demands:
+  - {id: D1, name: Customers, demand_node: R1, order_interval: 1, order_quantity: 5}

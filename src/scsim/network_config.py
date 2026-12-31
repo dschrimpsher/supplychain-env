@@ -1,10 +1,12 @@
 """Load version-1 deterministic network configurations for SupplyNetPy."""
 import argparse
 from copy import deepcopy
+from graphlib import CycleError, TopologicalSorter
 import json
 import math
 from pathlib import Path
 
+import simpy
 import yaml
 import SupplyNetPy.Components as scm
 
@@ -121,9 +123,21 @@ def validate(config):
     def reference(value, section, context):
         if value not in indexes[section]:
             raise ConfigError(f"{context}: unknown {section} reference {value!r}")
+    overlap = indexes["materials"].keys() & indexes["products"].keys()
+    if overlap:
+        raise ConfigError(f"Material and product IDs must be distinct: {sorted(overlap)}")
+    dependencies = {}
     for item in indexes["products"].values():
+        dependencies[item["id"]] = []
         for material in item["bill_of_materials"]:
-            reference(material, "materials", item["id"])
+            if material in indexes["products"]:
+                dependencies[item["id"]].append(material)
+            else:
+                reference(material, "materials", item["id"])
+    try:
+        tuple(TopologicalSorter(dependencies).static_order())
+    except CycleError as exc:
+        raise ConfigError("Cyclic product bill of materials") from exc
     for item in indexes["nodes"].values():
         for key, section in (("raw_material", "materials"), ("product", "products")):
             if key in item:
@@ -133,8 +147,8 @@ def validate(config):
             reference(item[key], "nodes", item["id"])
         if item["source"] == item["sink"]:
             raise ConfigError(f"{item['id']}: self-link unsupported")
-    # Manufacturer inputs in 0.5.1 must directly supply raw materials; a
-    # manufacturer-to-manufacturer link is not a supported component flow.
+    # Each input link must carry a raw material or a manufactured component
+    # listed on the receiving factory's BOM.
     incoming = {ident: [] for ident in indexes["nodes"]}
     for link in indexes["links"].values():
         incoming[link["sink"]].append(indexes["nodes"][link["source"]])
@@ -142,12 +156,20 @@ def validate(config):
         if node["node_type"] != "factory":
             continue
         suppliers = incoming[node["id"]]
-        if any(supplier["node_type"] != "supplier" for supplier in suppliers):
-            raise ConfigError(f"{node['id']}: factory inputs must be raw-material suppliers")
         required = set(indexes["products"][node["product"]]["bill_of_materials"])
-        provided = {supplier["raw_material"] for supplier in suppliers}
+        provided = set()
+        for supplier in suppliers:
+            if supplier["node_type"] == "supplier":
+                component = supplier["raw_material"]
+            elif supplier["node_type"] == "factory":
+                component = supplier["product"]
+            else:
+                raise ConfigError(f"{node['id']}: factory inputs must be finite suppliers or component factories")
+            if component not in required:
+                raise ConfigError(f"{node['id']}: input {component!r} from {supplier['id']} not in bill of materials")
+            provided.add(component)
         if required - provided:
-            raise ConfigError(f"{node['id']}: missing raw-material suppliers for {sorted(required - provided)}")
+            raise ConfigError(f"{node['id']}: missing raw-material or component suppliers for {sorted(required - provided)}")
     for item in indexes["demands"].values():
         reference(item["demand_node"], "nodes", item["id"])
 
@@ -182,6 +204,17 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     materials = {item["id"]: scm.RawMaterial(**native(item))
                  for item in config.get("materials", [])}
     products = {item["id"]: item for item in config.get("products", [])}
+    intermediate_ids = {key for item in products.values()
+                        for key in item["bill_of_materials"] if key in products}
+    # A descriptor supplies the unit ID and name expected by native downstream
+    # manufacturing. It is not a Supplier and never schedules extraction.
+    for key in intermediate_ids:
+        item = products[key]
+        materials[key] = scm.RawMaterial(
+            ID=key, name=item["name"], extraction_quantity=item["batch_size"],
+            extraction_time=item["manufacturing_time"],
+            mining_cost=item["manufacturing_cost"], cost=item["sell_price"],
+        )
 
     def make_product(product_id):
         # The native Manufacturer mutates its Product's price fields. Each
@@ -215,6 +248,27 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
         record["order_arrival_model"] = constant(record.pop("order_interval"))
         record["order_quantity_model"] = constant(record.pop("order_quantity"))
         demands.append(record)
+    # In a multi-stage network construct native nodes before creating links,
+    # so a producing factory can advertise its output as a downstream input.
+    # The descriptor aliases its existing inventory; there is no extra stock,
+    # extraction process, or duplicated shipment.
+    if intermediate_ids:
+        env = env if env is not None else simpy.Environment()
+        instances = []
+        for record in nodes:
+            kind = record["node_type"]
+            if kind == "factory":
+                instance = scm.Manufacturer(env=env, **{
+                    key: value for key, value in record.items() if key != "node_type"
+                })
+                if instance.product.ID in intermediate_ids:
+                    instance.raw_material = materials[instance.product.ID]
+            elif kind in ("supplier", "infinite_supplier"):
+                instance = scm.Supplier(env=env, **record)
+            else:
+                instance = scm.InventoryNode(env=env, **record)
+            instances.append(instance)
+        nodes = instances
     # List order is intentional: native factory sourcing depends on link order.
     return scm.create_sc_net(nodes=nodes, links=links, demands=demands, env=env)
 
