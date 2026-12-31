@@ -45,6 +45,45 @@ Schema version 1 uses the following sections:
 - `links`: ordered directed connections, cost per shipment/order and constant lead time. **Link order matters** for native factory sourcing.
 - `demands`: customer streams with target node, constant interarrival time and order quantity.
 
-See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; separate disruption schedules, empirical inputs, additional node types, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
+See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; empirical inputs, additional node types, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
+
+## Configuration-driven scenarios
+
+Network YAML describes infrastructure and baseline operating parameters. Scenario YAML references a network and defines the conditions for a particular experiment, independently of governance or decision policies.
+
+```yaml
+schema_version: 1
+name: both_suppliers
+network: ../alternative_sourcing.yaml  # Relative to this scenario file
+simulation: {duration: 44, seed: 42}
+checkpoints: {before: 12, during: 32, after: 44}
+disruptions:
+  - {target_type: node, target: A1, start: 12, duration: 20}
+  - {target_type: node, target: A2, start: 12, duration: 20}
+```
+
+```bash
+python -m scsim.scenario_config configs/scenarios/both_suppliers.yaml
+python -m scsim.scenario_config configs/scenarios/control.yaml
+```
+
+```python
+from scsim.scenario_config import load_scenario, build_scenario, run_scenario
+
+scenario = load_scenario("configs/scenarios/both_suppliers.yaml")
+network = build_scenario(scenario)  # fresh and not yet run
+result = run_scenario(scenario)     # fresh run, independent of network above
+print(result["scenario_snapshots"]["after"]["summary"])
+```
+
+Version 1 scenario rules:
+
+- `simulation.duration` overrides the network's default run horizon. Optional integer `seed` is recorded as metadata only; the current inputs are entirely deterministic. No seeded stochastic streams are implemented yet.
+- `disruptions` is optional (empty for a control). Each entry names a node or link and a positive absolute start time and duration, ending no later than the horizon. Multiple windows per target are supported, but must be separated by a positive gap. Native SupplyNetPy outages block new orders, not ongoing shipments, mining or production. No stock destruction or capacity changes are enabled.
+- `checkpoints` optionally maps names to distinct positive times within the horizon. Observations are immediately **before** events at the specified time, including a recovery at the horizon itself. If no checkpoint names the horizon, a `final` snapshot is added automatically.
+- Snapshots copy summary counters, node status/inventory/orders/production (where available), and disruption counters for nodes and links; they are not a complete event history or final research observation API. Missing/non-finite inventory is represented as null.
+- The schedule adapter uses the backend's native disruption and recovery processes rather than modifying the fork. Outages occur once per listed window, not periodically. The CLI emits JSON; with `--trace`, native logging reopens its trace file at each checkpoint, so capture stdout/stderr for the full run.
+
+The four fixtures in [configs/scenarios/](configs/scenarios/) reproduce the existing disruption controls. Keep topology and scenario files separate so the same scenario can subsequently be replayed across different governance policies. Empirical data adapters, random disruptions, demand/capacity shocks and governance remain separate future work.
 
 See [PROJECT_NOTES.md](PROJECT_NOTES.md) for the roadmap.

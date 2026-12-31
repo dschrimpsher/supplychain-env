@@ -1,0 +1,7 @@
+schema_version: 1
+name: supplier_failure
+network: ../alternative_sourcing.yaml
+simulation: {duration: 44, seed: 42}
+checkpoints: {before: 12, during: 32, after: 44}
+disruptions:
+  - {target_type: node, target: A1, start: 12, duration: 20}

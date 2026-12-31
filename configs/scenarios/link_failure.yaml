@@ -1,0 +1,7 @@
+schema_version: 1
+name: link_failure
+network: ../alternative_sourcing.yaml
+simulation: {duration: 44, seed: 42}
+checkpoints: {before: 12, during: 32, after: 44}
+disruptions:
+  - {target_type: link, target: LA1, start: 12, duration: 20}

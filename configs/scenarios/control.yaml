@@ -1,0 +1,6 @@
+schema_version: 1
+name: control
+network: ../alternative_sourcing.yaml
+simulation: {duration: 44, seed: 42}
+checkpoints: {before: 12, during: 32, after: 44}
+disruptions: []

@@ -5,10 +5,10 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 17 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 57 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network loader implemented for the three baseline topologies; 35 tests passed independently. Next: separate disruption scenarios, independent metrics, and finer-grained event histories.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. Next: larger reference network, independent metrics, and finer-grained event histories.
 - No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -150,6 +150,32 @@ python -m scsim.network_config configs/manufacturing.yaml
 python -m pytest -v
 ```
 
+### Experiment 6 — Configuration-driven scenarios (2026-12-31)
+
+Source: [scenario_config.py](src/scsim/scenario_config.py), [configs/scenarios/](configs/scenarios/), [test_scenario_config.py](tests/test_scenario_config.py).
+
+The scenario file references a network file via a path relative to the scenario and supplies a run horizon, optional seed metadata, named observation checkpoints and explicit node/link outage windows. A scenario is separate from the physical network and future governance definitions. The scenario duration overrides the network's default horizon without mutating it. The seed is recorded only; no stochastic random streams are enabled in version 1. All configuration inputs remain synthetic.
+
+SupplyNetPy's native disruption process repeats after recovery. To represent a replayable finite schedule rather than implicitly repeated outages, the adapter maps absolute outage starts to native wait/recovery functions using the SimPy clock. Once the schedule is exhausted the native process waits indefinitely. This also avoids consuming schedule values during the backend constructor's callable-validation probe. Each target may have multiple strictly separated windows; overlapping or touching windows and time-zero starts are rejected because the backend requires a positive delay. Windows must end by the horizon; snapshots at boundaries precede events at that time. New orders are blocked, existing shipments/mining/manufacturing continue, and no destruction is configured.
+
+| Scenario | Fulfilled / demanded units | Lost units | Manufactured units |
+|---|---:|---:|---:|
+| control | 220 / 220 | 0 | 200 |
+| supplier_failure | 220 / 220 | 0 | 200 |
+| link_failure | 220 / 220 | 0 | 200 |
+| both_suppliers | 180 / 220 | 40 | 150 |
+
+The tests compare all four YAML scenarios to the independent Python experiment, including phase-level stock, sourcing, production, blocked-order, status and customer counters. Additional tests verify two differently timed outages on the same node/link, no unintended recurrence during a longer horizon, fresh builds and repeatability, basic inventory topology compatibility, and invalid inputs. Snapshots are copied generic measurements at named times, not a comprehensive event history.
+
+Independent validation: 57 passed (35 existing, 22 new) on Python 3.12.16 with SupplyNetPy 0.5.1, SimPy 4.1.2, PyYAML 6.0.5, NetworkX 3.7, pytest 9.2.0, NumPy 2.3.5 and Matplotlib 3.10.8. SimPy is now explicitly declared at the already locked version because the scenario adapter directly creates its clock. No backend fork changes or lock-file changes were required. Workstation rerun pending.
+
+```bash
+python -m scsim.scenario_config configs/scenarios/both_suppliers.yaml
+python -m pytest -v
+```
+
+Next: expand supported topology and test a larger reference network, add independent physical/economic metrics, then extend scenario inputs for calibrated demand/lead-time distributions and repeatable stochastic events. Keep structural conditions and external decision authorization separate from disturbance generation.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -184,9 +210,10 @@ These are observations or open engineering questions, not established defects un
 - [x] Establish editable fork baseline; regression tests passed.
 - [x] Controlled supplier failure, link failure, and simultaneous A-supplier failure; compare with no-disruption baseline and observe recovery (published 0.5.1 validated; workstation rerun pending).
 - [ ] Automate production/material/transit conservation and independent economic accounting.
-- [ ] Implement configuration loading and a backend adapter.
+- [x] Implement version-1 deterministic network configuration loading and backend adapter.
+- [x] Implement version-1 scenario loader and replayable explicit node/link disruption schedules.
 - [ ] Build a reference network with three suppliers, three factories, three warehouses and four retailers; refine topology according to available infrastructure data.
-- [ ] Add time-series metrics, event/audit history, repeatable scenario schedules and experiment controller.
+- [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
 - [ ] Define external observation/action interfaces and native-policy enable/disable behavior.
@@ -195,7 +222,7 @@ These are observations or open engineering questions, not established defects un
 ## 8. Open questions
 
 - Can factory sourcing be externally controlled by a policy rather than link ordering? Can an order be split?
-- What happens to existing shipments and in-progress manufacturing during each disruption?
+- Native non-destructive disruptions leave existing shipments and in-progress manufacturing running; what semantics are needed for additional disruption types?
 - Can external decisions be submitted without competing autonomous replenishment or production logic?
 - Which per-node and per-link counters support full conservation and economic reconciliation?
 - How do multi-product networks, topology reconfiguration and incremental simulation behave?
@@ -209,7 +236,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-29 | Initialized project skeleton, smoke test and verified dependency versions; captured lock file. Implemented basic inventory, manufacturing and alternative sourcing experiments. Developer ran the tests and provided traces for manual reconciliation. |
 | 2026-12-30 | Forked and cloned upstream SupplyNetPy at v0.5.1, installed editable checkout, developer reported all seven tests passing. Updated this living record with rationale and validation boundaries. |
 | 2026-12-31 | Extracted the reusable alternative-sourcing network builder and added deterministic disruptions, phase snapshots and regression tests. Independent published-package run: 17 passed; both-supplier outage produces delayed lost sales after recovery. |
-
 | 2026-12-31 | Implemented versioned YAML network loader, three synthetic fixtures, CLI and regression/validation tests; 35 passed independently. |
+| 2026-12-31 | Implemented YAML scenario loader and one-shot native node/link schedules; 57 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

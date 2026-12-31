@@ -154,8 +154,12 @@ def constant(value):
     return lambda: value
 
 
-def build_network(config):
-    """Create a fresh backend network without changing the input definition."""
+def build_network(config, *, env=None, node_options=None, link_options=None):
+    """Create a fresh backend network without changing the input definition.
+
+    Optional trusted Python constructor options are used by the scenario adapter;
+    they are not exposed as arbitrary fields in network YAML.
+    """
     validate(config)
     config = deepcopy(config)
     materials = {item["id"]: scm.RawMaterial(**native(item))
@@ -177,11 +181,13 @@ def build_network(config):
             policy = record.pop("replenishment")
             record["replenishment_policy"] = scm.SSReplenishment
             record["policy_param"] = {"s": policy["s"], "S": policy["S"]}
+        record.update((node_options or {}).get(item["id"], {}))
         nodes.append(record)
     links = []
     for item in config["links"]:
         record = native(item)
         record["lead_time"] = constant(record["lead_time"])
+        record.update((link_options or {}).get(item["id"], {}))
         links.append(record)
     demands = []
     for item in config["demands"]:
@@ -190,7 +196,7 @@ def build_network(config):
         record["order_quantity_model"] = constant(record.pop("order_quantity"))
         demands.append(record)
     # List order is intentional: native factory sourcing depends on link order.
-    return scm.create_sc_net(nodes=nodes, links=links, demands=demands)
+    return scm.create_sc_net(nodes=nodes, links=links, demands=demands, env=env)
 
 
 def run_config(config, *, logging=False):
