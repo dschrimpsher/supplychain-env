@@ -154,14 +154,22 @@ def snapshot(network):
         }
     links = {
         key: {"status": link.status, "disruptions": link.stats.disruptions,
-              "disrupted_time": link.stats.disrupted_time}
+              "disrupted_time": link.stats.disrupted_time,
+              "orders_placed": link.stats.demand_placed,
+              "fulfillment_received": link.stats.fulfillment_received}
         for key, link in network["links"].items()
+    }
+    demands = {
+        key: {"demand_placed": demand.stats.demand_placed,
+              "fulfillment_received": demand.stats.fulfillment_received}
+        for key, demand in network["demands"].items()
     }
     return deepcopy({
         "time": network["env"].now,
         "summary": {key: network[key] for key in SUMMARY_KEYS},
         "nodes": nodes,
         "links": links,
+        "demands": demands,
     })
 
 

@@ -5,10 +5,10 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 57 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 68 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. Next: larger reference network, independent metrics, and finer-grained event histories.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Next: deeper manufacturing stages, independent metrics, and finer-grained event histories.
 - No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -176,6 +176,33 @@ python -m pytest -v
 
 Next: expand supported topology and test a larger reference network, add independent physical/economic metrics, then extend scenario inputs for calibrated demand/lead-time distributions and repeatable stochastic events. Keep structural conditions and external decision authorization separate from disturbance generation.
 
+### Experiment 7 — Interconnected four-tier reference network (2026-12-31)
+
+Source: [reference_network.yaml](configs/reference_network.yaml), [network_config.py](src/scsim/network_config.py), [scenario_config.py](src/scsim/scenario_config.py), [test_reference_network.py](tests/test_reference_network.py).
+
+Extended version-1 node schema with warehouses and distributors (native InventoryNode). Added a 13-site, 23-link synthetic topology with three finite raw-material suppliers (A1/A2 supply A; B1 supplies B), three factories producing one common finished SKU, three warehouses and four retailers. Every factory has an alternative A source but shares a single B source; each warehouse and retailer has a primary and alternate upstream site. R1 and R4 both use W1 as primary. Four constant daily demand streams total 20 units/day, 1200 over 60 days. The design deliberately exposes both routing redundancy and a common upstream dependency. Capacities/lead times/prices are illustrative synthetic inputs.
+
+The pinned backend creates inventory nodes for warehouses/distributors and uses its default SelectFirst routing, with link order defining preferences and automatic failover for inactive routes. The loader now creates a separate Product instance per factory, sharing raw-material identities, because Manufacturer mutates product-level price fields. Inspection of the native Manufacturer.behavior and _raw_material_links implementation shows that every inbound source must expose raw_material; the loader now rejects factory-to-factory inputs and missing BOM material suppliers early. Multi-stage manufacturing and multi-SKU inventories are therefore **not yet supported**; arbitrary-depth supply networks remain a design goal, not a demonstrated capability. The next investigation should determine how to extend product flow without replacing the discrete-event engine.
+
+Expanded checkpoint snapshots with per-link order/receipt counters and per-demand placed/received counts to distinguish alternate-route use and customer-stream outcomes. Compared the same topology and 60-day horizon across three scenarios:
+
+| Scenario | Customer units fulfilled / demanded | Lost units | Manufactured units |
+|---|---:|---:|---:|
+| reference_control | 1200 / 1200 | 0 | 1480 |
+| reference_warehouse_failure (W1, 20–40) | 1200 / 1200 | 0 | 1456 |
+| reference_shared_material_failure (B1, 20–50) | 1034 / 1200 | 166 | 1208 |
+
+W1 disruption switches R1/R4 to W2 for 100/120 units ordered, with no new orders to W1 on those links during the outage, then returns to the primary routes. For the B1 outage, no new B orders are placed by any factory during the outage; no customer losses occur through time 40, then 78 units are lost through time 50 and a further 88 after recovery. Losses are concentrated at R1/R4 (70/96 units respectively); R2/R3 remain fully served. At time 60 B1 is active and new B orders have resumed, but buffers and lead times create delayed impacts. This is a deterministic characterization, not empirical evidence or independent conservation/accounting validation.
+
+Independent validation: 68 passed (57 existing + 11 new), Python 3.12.16, published SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, pytest 9.2.0, NumPy 2.3.5 and Matplotlib 3.10.8. No changes to the fork or dependencies. Workstation rerun pending.
+
+```bash
+python -m scsim.scenario_config configs/scenarios/reference_control.yaml
+python -m scsim.scenario_config configs/scenarios/reference_warehouse_failure.yaml
+python -m scsim.scenario_config configs/scenarios/reference_shared_material_failure.yaml
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -212,7 +239,8 @@ These are observations or open engineering questions, not established defects un
 - [ ] Automate production/material/transit conservation and independent economic accounting.
 - [x] Implement version-1 deterministic network configuration loading and backend adapter.
 - [x] Implement version-1 scenario loader and replayable explicit node/link disruption schedules.
-- [ ] Build a reference network with three suppliers, three factories, three warehouses and four retailers; refine topology according to available infrastructure data.
+- [x] Build a reference network with three suppliers, three factories, three warehouses and four retailers.
+- [ ] Characterize/design a multi-stage manufacturing and component-flow adapter; support distinct stocked SKUs and validate deeper industrial networks.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
@@ -225,7 +253,7 @@ These are observations or open engineering questions, not established defects un
 - Native non-destructive disruptions leave existing shipments and in-progress manufacturing running; what semantics are needed for additional disruption types?
 - Can external decisions be submitted without competing autonomous replenishment or production logic?
 - Which per-node and per-link counters support full conservation and economic reconciliation?
-- How do multi-product networks, topology reconfiguration and incremental simulation behave?
+- How should the adapter model intermediate products and multiple SKUs? Native 0.5.1 manufacturing expects raw-material supplier inputs; direct factory-to-factory inputs are rejected by the version-1 loader. Topology reconfiguration and incremental decision semantics remain open.
 - What empirical data, infrastructure schema, measurement definitions and licenses will be available?
 - No project license selected yet; preserve upstream license notices and choose the project's license before broader distribution.
 
@@ -238,5 +266,6 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Extracted the reusable alternative-sourcing network builder and added deterministic disruptions, phase snapshots and regression tests. Independent published-package run: 17 passed; both-supplier outage produces delayed lost sales after recovery. |
 | 2026-12-31 | Implemented versioned YAML network loader, three synthetic fixtures, CLI and regression/validation tests; 35 passed independently. |
 | 2026-12-31 | Implemented YAML scenario loader and one-shot native node/link schedules; 57 tests passed independently. |
+| 2026-12-31 | Built 13-site/23-link network and three scenarios, added route/customer counters, validated failover and common-material cascade; 68 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

@@ -60,6 +60,8 @@ def validate(config):
         "supplier": f"{inventory} raw_material",
         "factory": f"{inventory} {priced} product",
         "retailer": f"{inventory} {priced} product_buy_price",
+        "warehouse": f"{inventory} {priced} product_buy_price",
+        "distributor": f"{inventory} {priced} product_buy_price",
     }
     indexes = {}
     for section in ("materials", "products", "nodes", "links", "demands"):
@@ -131,6 +133,21 @@ def validate(config):
             reference(item[key], "nodes", item["id"])
         if item["source"] == item["sink"]:
             raise ConfigError(f"{item['id']}: self-link unsupported")
+    # Manufacturer inputs in 0.5.1 must directly supply raw materials; a
+    # manufacturer-to-manufacturer link is not a supported component flow.
+    incoming = {ident: [] for ident in indexes["nodes"]}
+    for link in indexes["links"].values():
+        incoming[link["sink"]].append(indexes["nodes"][link["source"]])
+    for node in indexes["nodes"].values():
+        if node["node_type"] != "factory":
+            continue
+        suppliers = incoming[node["id"]]
+        if any(supplier["node_type"] != "supplier" for supplier in suppliers):
+            raise ConfigError(f"{node['id']}: factory inputs must be raw-material suppliers")
+        required = set(indexes["products"][node["product"]]["bill_of_materials"])
+        provided = {supplier["raw_material"] for supplier in suppliers}
+        if required - provided:
+            raise ConfigError(f"{node['id']}: missing raw-material suppliers for {sorted(required - provided)}")
     for item in indexes["demands"].values():
         reference(item["demand_node"], "nodes", item["id"])
 
@@ -164,19 +181,22 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     config = deepcopy(config)
     materials = {item["id"]: scm.RawMaterial(**native(item))
                  for item in config.get("materials", [])}
-    products = {}
-    for item in config.get("products", []):
-        record = native(item)
+    products = {item["id"]: item for item in config.get("products", [])}
+
+    def make_product(product_id):
+        # The native Manufacturer mutates its Product's price fields. Each
+        # factory needs its own instance while sharing raw-material identities.
+        record = native(products[product_id])
         record["raw_materials"] = [(materials[key], quantity) for key, quantity
                                    in record.pop("bill_of_materials").items()]
-        products[item["id"]] = scm.Product(**record)
+        return scm.Product(**record)
     nodes = []
     for item in config["nodes"]:
         record = native(item)
         if "raw_material" in record:
             record["raw_material"] = materials[record["raw_material"]]
         if "product" in record:
-            record["product"] = products[record["product"]]
+            record["product"] = make_product(record["product"])
         if "replenishment" in record:
             policy = record.pop("replenishment")
             record["replenishment_policy"] = scm.SSReplenishment

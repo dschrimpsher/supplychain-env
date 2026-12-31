@@ -41,11 +41,11 @@ Schema version 1 uses the following sections:
 - `simulation.duration`: positive simulation horizon (days in the examples).
 - `materials`: raw material IDs, extraction quantities/times, mining costs and prices.
 - `products`: manufacturing cost/time, batch size, sale price, and `bill_of_materials` mapping material IDs to required quantities per finished unit.
-- `nodes`: ordered descriptions of finite suppliers, infinite suppliers, factories and retailers. Inventory sites specify capacity, initial inventory, costs and, where applicable, native `ss` replenishment thresholds.
+- `nodes`: ordered descriptions of finite suppliers, infinite suppliers, factories, warehouses, distributors and retailers. Inventory sites specify capacity, initial inventory, costs and, where applicable, native `ss` replenishment thresholds.
 - `links`: ordered directed connections, cost per shipment/order and constant lead time. **Link order matters** for native factory sourcing.
 - `demands`: customer streams with target node, constant interarrival time and order quantity.
 
-See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; empirical inputs, additional node types, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
+See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; empirical inputs, multi-stage manufacturing, multiple stocked products per site, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
 
 ## Configuration-driven scenarios
 
@@ -81,9 +81,30 @@ Version 1 scenario rules:
 - `simulation.duration` overrides the network's default run horizon. Optional integer `seed` is recorded as metadata only; the current inputs are entirely deterministic. No seeded stochastic streams are implemented yet.
 - `disruptions` is optional (empty for a control). Each entry names a node or link and a positive absolute start time and duration, ending no later than the horizon. Multiple windows per target are supported, but must be separated by a positive gap. Native SupplyNetPy outages block new orders, not ongoing shipments, mining or production. No stock destruction or capacity changes are enabled.
 - `checkpoints` optionally maps names to distinct positive times within the horizon. Observations are immediately **before** events at the specified time, including a recovery at the horizon itself. If no checkpoint names the horizon, a `final` snapshot is added automatically.
-- Snapshots copy summary counters, node status/inventory/orders/production (where available), and disruption counters for nodes and links; they are not a complete event history or final research observation API. Missing/non-finite inventory is represented as null.
+- Snapshots copy summary counters, node status/inventory/orders/production (where available), disruption counters for nodes and links, per-link order/receipt counts and per-demand stream order/fulfillment counts; they are not a complete event history or final research observation API. Missing/non-finite inventory is represented as null.
 - The schedule adapter uses the backend's native disruption and recovery processes rather than modifying the fork. Outages occur once per listed window, not periodically. The CLI emits JSON; with `--trace`, native logging reopens its trace file at each checkpoint, so capture stdout/stderr for the full run.
 
-The four fixtures in [configs/scenarios/](configs/scenarios/) reproduce the existing disruption controls. Keep topology and scenario files separate so the same scenario can subsequently be replayed across different governance policies. Empirical data adapters, random disruptions, demand/capacity shocks and governance remain separate future work.
+The four original fixtures in [configs/scenarios/](configs/scenarios/) reproduce the existing disruption controls; three reference-network fixtures exercise a larger topology. Keep topology and scenario files separate so the same scenario can subsequently be replayed across different governance policies. Empirical data adapters, random disruptions, demand/capacity shocks and governance remain separate future work.
+
+## Interconnected reference network
+
+[reference_network.yaml](configs/reference_network.yaml) defines 13 operational sites: three finite raw-material suppliers, three factories, three warehouses and four retailers, connected by 23 directed transport links and serving four demand streams. All factories make the same finished SKU using two raw materials; A has alternative sources but B is a common dependency. Every factory, warehouse and retailer has more than one inbound link. The synthetic capacities, costs and lead times are illustrative, not empirical estimates.
+
+```bash
+python -m scsim.network_config configs/reference_network.yaml
+python -m scsim.scenario_config configs/scenarios/reference_control.yaml
+python -m scsim.scenario_config configs/scenarios/reference_warehouse_failure.yaml
+python -m scsim.scenario_config configs/scenarios/reference_shared_material_failure.yaml
+```
+
+| Scenario (60 days) | Customer units fulfilled / demanded | Lost units |
+|---|---:|---:|
+| Control | 1200 / 1200 | 0 |
+| W1 outage, days 20–40 | 1200 / 1200 | 0 |
+| B1 outage, days 20–50 | 1034 / 1200 | 166 |
+
+During W1's outage, R1 and R4 redirect orders to W2 (100 and 120 units, respectively) and return to W1 after recovery. During the shared-material outage, stock buffers initially protect customer service, but losses emerge before B1 recovers and continue afterward. These results characterize the pinned backend with the specified deterministic inputs; do not interpret them as general empirical resilience findings.
+
+Warehouses/distributors use the native inventory-node class and default supplier selection. Link ordering sets primary and fallback routes; no optimization or governance is implied. A factory must have direct finite suppliers covering its bill of materials: the pinned backend's manufacturing loop assumes inbound sources have a raw-material definition, so factory-to-factory component flows are explicitly rejected before simulation. This is a backend limitation to address before modeling deeper multi-stage industrial networks. Inventory sites in the reference network hold the same single finished product, not separate SKU balances. Multiple instances of the same product definition are constructed independently per factory to avoid shared mutable price fields.
 
 See [PROJECT_NOTES.md](PROJECT_NOTES.md) for the roadmap.
