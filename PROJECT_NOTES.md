@@ -5,10 +5,10 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 76 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 93 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Next: component warehousing, independent metrics, and action/qualification boundaries.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Next: stochastic inputs, independent metrics, and action/qualification boundaries.
 - No large-network performance benchmarks, stochastic replication studies, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
@@ -234,6 +234,33 @@ python -m scsim.scenario_config configs/scenarios/multistage_component_failure.y
 python -m pytest -v
 ```
 
+### Experiment 9 — Multi-product physical facilities (2026-12-31)
+
+Source: [multiproduct_warehouses.yaml](configs/multiproduct_warehouses.yaml), [network_config.py](src/scsim/network_config.py), [scenario_config.py](src/scsim/scenario_config.py), [test_multiproduct.py](tests/test_multiproduct.py).
+
+Distinguish physical facilities from their inventory operations. Optional sku on native warehouse/distributor/retailer lane descriptions identifies a raw material or product; optional facilities groups disjoint, typed lanes by physical site ID (unique across node/link/demand/facility IDs). A facility has distinct SKUs, one lane per SKU, and members of the same inventory-node type. Each lane owns separate stock, capacity, replenishment parameters, transaction/holding costs and transport relationships. This preserves native SupplyNetPy inventory and SimPy event behavior; no shared stock or newly invented warehouse engine. Typed incoming transfers must match SKU, and typed inventory does not feed untyped inventory. Native direct component-to-factory flow now also accepts typed warehouse/distributor lanes, which advertise the existing stock using the BOM descriptor adapter. Legacy untyped networks remain supported.
+
+Synthetic fixture: 8 physical facilities, 10 native nodes, 11 links; two raw-material suppliers, two component plants, primary and reserve warehouses each holding C1/C2 on independent lanes, one final assembly plant and one retailer. Final product requires 2 C1 and 1 C2. Native backend node category/total counts count inventory operations; num_of_facilities counts groups plus ungrouped nodes. Facility target outages expand to node disruptions for all member lanes; overlapping member/group schedules are rejected after expansion. A lane outage affects only its own SKU. Native disruption semantics are unchanged (blocks new outbound orders but already accepted shipments and inbound procurement may continue); not a physical shutdown.
+
+| Scenario | Reserve C1 orders (units) | Reserve C2 orders (units) | Fulfilled customer units |
+|---|---:|---:|---:|
+| multiproduct_control | 0 | 0 | 300 / 300 |
+| multiproduct_facility_failure (W1, 12–32) | 200 | 100 | 300 / 300 |
+| multiproduct_sku_failure (W1_C1, 12–32) | 200 | 0 | 300 / 300 |
+
+Facility status correctly reads inactive during whole-site outage and partial during one-lane outage. Both scenarios return to primary routes upon recovery. Per-SKU snapshots copy physical stock, reserved capacity, inventory position, pending order count, dropped units and derived pipeline balances. Inbound outstanding units = units ordered minus units received minus dropped units; inbound in-transit = outstanding units minus queued backorders. These are counter-based reconciliations for unreset deterministic single-SKU inventory lanes, not directly tracked shipment events. Example control at time 60: W1 C1 has 80 stocked and 120 inbound in transit; W1 C2 has 60 stocked and zero inbound in transit. Inbound pipeline fields are null for factories because unlike input materials should not be combined as interchangeable units.
+
+Tests reconcile component stock at all warehouse lanes and BOM consumption at final assembly in all three scenarios. A separate two-SKU retail-facility test serves C1/C2 as distinct demand streams (240 and 420 units respectively). Invalid SKU routing, group metadata, overlapping facility/lane schedules and repeatability are checked. Shared storage space, labor and transport resources, cross-SKU substitution, joint replenishment and multiple outputs per production line are still open; dedicated capacity is an explicit simplifying assumption.
+
+Independent validation: 93 passed (76 existing + 17 new) under Python 3.12.16, published SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, pytest 9.2.0, NumPy 2.3.5 and Matplotlib 3.10.8. No changes to backend or dependencies. Workstation rerun pending.
+
+```bash
+python -m scsim.scenario_config configs/scenarios/multiproduct_control.yaml
+python -m scsim.scenario_config configs/scenarios/multiproduct_facility_failure.yaml
+python -m scsim.scenario_config configs/scenarios/multiproduct_sku_failure.yaml
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -272,7 +299,9 @@ These are observations or open engineering questions, not established defects un
 - [x] Implement version-1 scenario loader and replayable explicit node/link disruption schedules.
 - [x] Build a reference network with three suppliers, three factories, three warehouses and four retailers.
 - [x] Characterize and implement direct factory-to-factory component flow; validate three-stage manufacturing.
-- [ ] Support intermediate-product warehousing and multiple stocked SKUs; validate deeper industrial networks.
+- [x] Support intermediate-product warehousing and distinct stocked SKUs within grouped physical facilities.
+- [ ] Model pooled storage, labor/transport capacity and other cross-SKU interactions where required; validate deeper industrial networks.
+- [ ] Implement seeded stochastic demand, lead times and production distributions; validate repeatability.
 - [ ] Model candidate supplier qualification/activation and deactivation as auditable, authorized decisions; distinguish these from automatic failover.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
@@ -286,7 +315,7 @@ These are observations or open engineering questions, not established defects un
 - Native non-destructive disruptions leave existing shipments and in-progress manufacturing running; what semantics are needed for additional disruption types?
 - Can external decisions be submitted without competing autonomous replenishment or production logic?
 - Which per-node and per-link counters support full conservation and economic reconciliation?
-- How should the adapter model component warehousing and multi-SKU inventory? Direct factory-to-factory component flow now works through the adapter; dynamic topology changes, qualification/activation and incremental decision semantics remain open.
+- How should the adapter model shared facility resources, cross-SKU interactions and multiple production outputs? Direct factory-to-factory flows and grouped single-SKU inventory lanes now work; dynamic topology changes, qualification/activation and incremental decision semantics remain open.
 - What empirical data, infrastructure schema, measurement definitions and licenses will be available?
 - No project license selected yet; preserve upstream license notices and choose the project's license before broader distribution.
 
@@ -301,5 +330,6 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Implemented YAML scenario loader and one-shot native node/link schedules; 57 tests passed independently. |
 | 2026-12-31 | Built 13-site/23-link network and three scenarios, added route/customer counters, validated failover and common-material cascade; 68 tests passed independently. |
 | 2026-12-31 | Implemented direct multi-stage component manufacturing and dormant eligible reserve source, with physical balance tests; 76 passed independently. |
+| 2026-12-31 | Added multi-SKU physical facility groups, typed component warehouse routing and facility/SKU-level outages; 93 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

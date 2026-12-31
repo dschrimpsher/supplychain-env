@@ -45,7 +45,7 @@ Schema version 1 uses the following sections:
 - `links`: ordered directed connections, cost per shipment/order and constant lead time. **Link order matters** for native factory sourcing.
 - `demands`: customer streams with target node, constant interarrival time and order quantity.
 
-See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; empirical inputs, multiple stocked products per site, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
+See the [example configurations](configs/) for exact field names and supported settings. IDs must be unique across nodes, links and demand streams; material and product IDs are unique within their own sections. All time quantities must use the same unit. The current loader supports deterministic inputs only; empirical inputs, pooled capacity across SKUs, multiple outputs per production line, stochastic distributions and external decisions remain future work. The existing Python experiments remain independent regression controls.
 
 ## Configuration-driven scenarios
 
@@ -79,7 +79,7 @@ print(result["scenario_snapshots"]["after"]["summary"])
 Version 1 scenario rules:
 
 - `simulation.duration` overrides the network's default run horizon. Optional integer `seed` is recorded as metadata only; the current inputs are entirely deterministic. No seeded stochastic streams are implemented yet.
-- `disruptions` is optional (empty for a control). Each entry names a node or link and a positive absolute start time and duration, ending no later than the horizon. Multiple windows per target are supported, but must be separated by a positive gap. Native SupplyNetPy outages block new orders, not ongoing shipments, mining or production. No stock destruction or capacity changes are enabled.
+- `disruptions` is optional (empty for a control). Each entry names a node, link or explicitly grouped facility and a positive absolute start time and duration, ending no later than the horizon. Multiple windows per target are supported, but must be separated by a positive gap. Native SupplyNetPy outages block new orders, not ongoing shipments, mining or production. No stock destruction or capacity changes are enabled.
 - `checkpoints` optionally maps names to distinct positive times within the horizon. Observations are immediately **before** events at the specified time, including a recovery at the horizon itself. If no checkpoint names the horizon, a `final` snapshot is added automatically.
 - Snapshots copy summary counters, node status/inventory/orders/production (where available), disruption counters for nodes and links, per-link order/receipt/backorder counts, per-demand stream order/fulfillment counts, and factories' input stocks and in-process flags; they are not a complete event history or final research observation API. Missing/non-finite inventory is represented as null.
 - The schedule adapter uses the backend's native disruption and recovery processes rather than modifying the fork. Outages occur once per listed window, not periodically. The CLI emits JSON; with `--trace`, native logging reopens its trace file at each checkpoint, so capture stdout/stderr for the full run.
@@ -105,7 +105,7 @@ python -m scsim.scenario_config configs/scenarios/reference_shared_material_fail
 
 During W1's outage, R1 and R4 redirect orders to W2 (100 and 120 units, respectively) and return to W1 after recovery. During the shared-material outage, stock buffers initially protect customer service, but losses emerge before B1 recovers and continue afterward. These results characterize the pinned backend with the specified deterministic inputs; do not interpret them as general empirical resilience findings.
 
-Warehouses/distributors use the native inventory-node class and default supplier selection. Link ordering sets primary and fallback routes; no optimization or governance is implied. A factory must have finite raw-material suppliers or component-producing factories covering its bill of materials. Direct manufacturing stages are supported through the adapter below. Inventory sites in the reference network hold the same single finished product, not separate SKU balances. Multiple instances of the same product definition are constructed independently per factory to avoid shared mutable price fields.
+Warehouses/distributors use the native inventory-node class and default supplier selection. Link ordering sets primary and fallback routes; no optimization or governance is implied. A factory must have finite raw-material suppliers, component-producing factories or typed warehouse/distributor lanes covering its bill of materials. Direct manufacturing stages are supported through the adapter below. Inventory sites in the reference network hold the same single finished product, not separate SKU balances. Multiple instances of the same product definition are constructed independently per factory to avoid shared mutable price fields.
 
 ## Multi-stage manufacturing and reserve component sources
 
@@ -128,6 +128,50 @@ python -m scsim.scenario_config configs/scenarios/multistage_component_failure.y
 
 In the 60-day synthetic control, all 300 customer units are served, and reserve factory F2 has no downstream orders or production. In the 20-day F1 outage, F2 supplies 240 components, produces 480 units in total (including replenishment of its own stock), and F3 returns to F1 after recovery. All 300 customer units are still fulfilled. Tests reconcile finished-stock flows and downstream BOM consumption, including goods in transit at the selected cutoff.
 
-This supports direct factory-to-factory flows for acyclic multi-stage BOMs, with one output SKU per factory. Intermediate-product warehousing and multi-SKU stocking, comprehensive work-in-progress/economic accounting, and dynamic supplier qualification or topology changes are not implemented. A pre-existing, eligible alternate supplier is not the same as an unqualified supplier that is activated by a governance decision; the latter belongs in the future action interface. Native non-destructive disruptions continue already accepted shipments and production.
+This supports direct factory-to-factory flows for acyclic multi-stage BOMs, with one output SKU per factory. Intermediate-product warehousing and multi-SKU stocking are now supported through the facility adapter below. Comprehensive work-in-progress/economic accounting and dynamic supplier qualification or topology changes are not implemented. A pre-existing, eligible alternate supplier is not the same as an unqualified supplier that is activated by a governance decision; the latter belongs in the future action interface. Native non-destructive disruptions continue already accepted shipments and production.
+
+## Multi-product facilities and component warehouses
+
+[multiproduct_warehouses.yaml](configs/multiproduct_warehouses.yaml) represents 8 physical facilities using 10 native nodes and 11 links. A physical site may group multiple independent, explicitly SKU-typed inventory lanes. Each lane is a native single-SKU warehouse, distributor or retailer node with its own replenishment policy, capacity, holding cost, stock and supplier links. No new inventory engine or duplicated stock is introduced.
+
+```yaml
+facilities:
+  - id: W1
+    name: Primary component warehouse
+    members: [W1_C1, W1_C2]
+nodes:
+  - id: W1_C1
+    name: Primary C1 stock
+    node_type: warehouse
+    sku: C1
+    capacity: 200
+    initial_level: 100
+    inventory_holding_cost: 0.05
+    replenishment: {type: ss, s: 80, S: 200}
+    product_buy_price: 8
+    product_sell_price: 10
+  # W1_C2 is a separate node with sku: C2 and its own inventory settings.
+```
+
+The facility ID identifies a physical location; transport links and demand streams reference individual SKU lane node IDs. Members must be distinct explicitly typed inventory nodes of the same type, with one lane per SKU and no overlapping group memberships. The SKU may be a raw material or manufactured product. Links into typed inventory require the upstream output SKU to match; typed storage cannot send to an untyped inventory destination. Factory BOM inputs may now come from typed warehouse/distributor lanes. Untyped legacy networks continue to work.
+
+An explicit facility disruption expands to the same native node outage for every member lane, while a node disruption affects one lane only. Overlapping/touching outage windows are rejected after this expansion. These are native supply interruptions: new outbound orders are blocked, but accepted shipments and native inbound replenishment can continue; this is not a complete warehouse shutdown or inventory destruction.
+
+```bash
+python -m scsim.network_config configs/multiproduct_warehouses.yaml
+python -m scsim.scenario_config configs/scenarios/multiproduct_control.yaml
+python -m scsim.scenario_config configs/scenarios/multiproduct_facility_failure.yaml
+python -m scsim.scenario_config configs/scenarios/multiproduct_sku_failure.yaml
+```
+
+| Scenario (60 days) | Backup C1 ordered | Backup C2 ordered | Customer units fulfilled / demanded |
+|---|---:|---:|---:|
+| Control | 0 | 0 | 300 / 300 |
+| Primary warehouse outage (12–32) | 200 | 100 | 300 / 300 |
+| Primary C1 lane outage (12–32) | 200 | 0 | 300 / 300 |
+
+Checkpoint snapshots show grouped facility status and per-SKU stock, reserved capacity, inventory position, pending order count, and derived inbound outstanding/queued/in-transit units. The pipeline numbers use placed minus received minus dropped units, subtracting queued backorders for in-transit estimates; they are cumulative-counter reconciliations for unreset deterministic inventory lanes, not independent shipment tracking. Native node counts count SKU lanes; `num_of_facilities` separately counts physical facilities, grouping their member lanes. Facility-level status is active, inactive or partial.
+
+Tests also exercise different demand streams in a two-SKU retail facility and check component stock and BOM balances in all three scenarios. The adapter supports dedicated per-SKU capacity, not a shared storage/labor/transport resource, cross-SKU substitution, joint ordering, or multiple outputs per production line.
 
 See [PROJECT_NOTES.md](PROJECT_NOTES.md) for the roadmap.

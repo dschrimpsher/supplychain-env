@@ -42,9 +42,17 @@ def number(value, context, positive=False):
         raise ConfigError(f"{context}: invalid numeric value {value!r}")
 
 
+INVENTORY_TYPES = ("warehouse", "distributor", "retailer")
+
+
+def node_sku(node):
+    """Explicit SKU carried by a supplier, factory, or typed inventory lane."""
+    return node.get("sku", node.get("product", node.get("raw_material")))
+
+
 def validate(config):
     fields(config, ("schema_version", "simulation", "nodes", "links", "demands"),
-           "network", ("materials", "products"))
+           "network", ("materials", "products", "facilities"))
     if type(config["schema_version"]) is not int or config["schema_version"] != 1:
         raise ConfigError("Unsupported schema_version; expected 1")
     fields(config["simulation"], ("duration",), "simulation")
@@ -83,9 +91,10 @@ def validate(config):
                 spec = f"name node_type {node_schemas[kind]}"
             else:
                 spec = schemas[section]
-            fields(item, ("id", *spec.split()), context)
+            fields(item, ("id", *spec.split()), context,
+                   ("sku",) if section == "nodes" and kind in INVENTORY_TYPES else ())
             for key, value in item.items():
-                if key in ("id", "name", "node_type", "source", "sink", "raw_material", "product", "demand_node"):
+                if key in ("id", "name", "node_type", "source", "sink", "raw_material", "product", "demand_node", "sku"):
                     if not isinstance(value, str) or not value.strip():
                         raise ConfigError(f"{context}.{key}: expected nonempty string")
                 elif key == "bill_of_materials":
@@ -142,11 +151,51 @@ def validate(config):
         for key, section in (("raw_material", "materials"), ("product", "products")):
             if key in item:
                 reference(item[key], section, item["id"])
+    for item in indexes["nodes"].values():
+        if "sku" in item and item["sku"] not in indexes["materials"] and item["sku"] not in indexes["products"]:
+            raise ConfigError(f"{item['id']}: unknown SKU {item['sku']!r}")
+    facilities = config.get("facilities", [])
+    if not isinstance(facilities, list):
+        raise ConfigError("facilities: expected list")
+    grouped = set()
+    for facility in facilities:
+        fields(facility, ("id", "name", "members"), "facility")
+        ident = facility["id"]
+        if not isinstance(ident, str) or not ident.strip() or ident in used:
+            raise ConfigError(f"invalid or duplicate facility id {ident!r}")
+        used.add(ident)
+        if not isinstance(facility["name"], str) or not facility["name"].strip():
+            raise ConfigError(f"{ident}: facility name must be nonempty")
+        members = facility["members"]
+        if not isinstance(members, list) or len(members) < 2:
+            raise ConfigError(f"{ident}: facility requires at least two SKU lanes")
+        skus, kinds = set(), set()
+        for member in members:
+            if not isinstance(member, str) or member not in indexes["nodes"]:
+                raise ConfigError(f"{ident}: unknown facility member {member!r}")
+            if member in grouped:
+                raise ConfigError(f"{ident}: duplicate facility membership for {member}")
+            grouped.add(member)
+            lane = indexes["nodes"][member]
+            if lane["node_type"] not in INVENTORY_TYPES or "sku" not in lane:
+                raise ConfigError(f"{ident}: facility members must be typed inventory lanes")
+            if lane["sku"] in skus:
+                raise ConfigError(f"{ident}: duplicate SKU {lane['sku']!r}")
+            skus.add(lane["sku"])
+            kinds.add(lane["node_type"])
+        if len(kinds) != 1:
+            raise ConfigError(f"{ident}: facility lanes must have the same node type")
+
     for item in indexes["links"].values():
         for key in ("source", "sink"):
             reference(item[key], "nodes", item["id"])
         if item["source"] == item["sink"]:
             raise ConfigError(f"{item['id']}: self-link unsupported")
+        source, sink = (indexes["nodes"][item[key]] for key in ("source", "sink"))
+        if "sku" in sink and node_sku(source) != sink["sku"]:
+            raise ConfigError(f"{item['id']}: SKU mismatch or untyped source")
+        if "sku" in source and sink["node_type"] in INVENTORY_TYPES and "sku" not in sink:
+            raise ConfigError(f"{item['id']}: typed inventory requires a typed inventory destination")
     # Each input link must carry a raw material or a manufactured component
     # listed on the receiving factory's BOM.
     incoming = {ident: [] for ident in indexes["nodes"]}
@@ -163,8 +212,10 @@ def validate(config):
                 component = supplier["raw_material"]
             elif supplier["node_type"] == "factory":
                 component = supplier["product"]
+            elif supplier["node_type"] in ("warehouse", "distributor") and "sku" in supplier:
+                component = supplier["sku"]
             else:
-                raise ConfigError(f"{node['id']}: factory inputs must be finite suppliers or component factories")
+                raise ConfigError(f"{node['id']}: factory inputs must be finite suppliers, component factories or typed warehouse/distributor lanes")
             if component not in required:
                 raise ConfigError(f"{node['id']}: input {component!r} from {supplier['id']} not in bill of materials")
             provided.add(component)
@@ -226,6 +277,7 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     nodes = []
     for item in config["nodes"]:
         record = native(item)
+        record.pop("sku", None)  # adapter-only metadata
         if "raw_material" in record:
             record["raw_material"] = materials[record["raw_material"]]
         if "product" in record:
@@ -252,7 +304,8 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
     # so a producing factory can advertise its output as a downstream input.
     # The descriptor aliases its existing inventory; there is no extra stock,
     # extraction process, or duplicated shipment.
-    if intermediate_ids:
+    typed_lanes = {item["id"]: item["sku"] for item in config["nodes"] if "sku" in item}
+    if intermediate_ids or typed_lanes:
         env = env if env is not None else simpy.Environment()
         instances = []
         for record in nodes:
@@ -267,10 +320,25 @@ def build_network(config, *, env=None, node_options=None, link_options=None):
                 instance = scm.Supplier(env=env, **record)
             else:
                 instance = scm.InventoryNode(env=env, **record)
+                sku = typed_lanes.get(record["ID"])
+                # A stored component (or raw material) advertises its actual
+                # inventory to downstream factories using the same descriptor.
+                if sku in materials:
+                    instance.raw_material = materials[sku]
             instances.append(instance)
         nodes = instances
     # List order is intentional: native factory sourcing depends on link order.
-    return scm.create_sc_net(nodes=nodes, links=links, demands=demands, env=env)
+    network = scm.create_sc_net(nodes=nodes, links=links, demands=demands, env=env)
+    network["node_skus"] = {item["id"]: node_sku(item) for item in config["nodes"]}
+    network["facilities"] = {
+        item["id"]: {"name": item["name"],
+                     "members": {typed_lanes[member]: member for member in item["members"]}}
+        for item in config.get("facilities", [])
+    }
+    network["num_of_facilities"] = (len(nodes)
+        - sum(len(item["members"]) for item in config.get("facilities", []))
+        + len(network["facilities"]))
+    return network
 
 
 def run_config(config, *, logging=False):
@@ -295,7 +363,7 @@ def main():
         network = run_config(load_config(args.path), logging=args.trace)
     except (ConfigError, OSError) as exc:
         parser.error(str(exc))
-    print(json.dumps({key: network[key] for key in SUMMARY_KEYS}, indent=2,
+    print(json.dumps({key: network[key] for key in (*SUMMARY_KEYS, "num_of_facilities")}, indent=2,
                      default=lambda value: value.item()))
 
 

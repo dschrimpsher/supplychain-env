@@ -45,6 +45,8 @@ def _validate(definition, network):
     validate(network)
     targets = {kind: {item["id"] for item in network[kind + "s"]}
                for kind in ("node", "link")}
+    facilities = {item["id"]: item["members"] for item in network.get("facilities", [])}
+    targets["facility"] = set(facilities)
     disruptions = definition.get("disruptions", [])
     if not isinstance(disruptions, list):
         raise ConfigError("disruptions: expected list")
@@ -53,7 +55,7 @@ def _validate(definition, network):
         fields(event, ("target_type", "target", "start", "duration"), "disruption")
         kind, target = event["target_type"], event["target"]
         if not isinstance(kind, str) or kind not in targets:
-            raise ConfigError("disruption.target_type: expected node or link")
+            raise ConfigError("disruption.target_type: expected node or link or facility")
         if not isinstance(target, str) or target not in targets[kind]:
             raise ConfigError(f"disruption: unknown {kind} target {target!r}")
         start, duration = event["start"], event["duration"]
@@ -61,7 +63,11 @@ def _validate(definition, network):
         number(duration, "disruption.duration", True)
         if not start < horizon or not start < start + duration <= horizon:
             raise ConfigError("disruption: window must be within the simulation horizon")
-        schedules[kind, target].append((start, duration))
+        if kind == "facility":
+            for member in facilities[target]:
+                schedules["node", member].append((start, duration))
+        else:
+            schedules[kind, target].append((start, duration))
     for target, windows in schedules.items():
         windows.sort()
         for (start, duration), (next_start, _) in zip(windows, windows[1:]):
@@ -143,8 +149,22 @@ def snapshot(network):
         inventory = getattr(getattr(node, "inventory", None), "level", None)
         if inventory == float("inf"):
             inventory = None
+        queued = sum(link.stats.backorder[1] for link in node.suppliers)
+        dropped = getattr(stats, "dropped_qty", 0)
+        outstanding = stats.demand_placed[1] - stats.fulfillment_received[1] - dropped
+        # Manufacturers have unlike input units; pipeline balances below are
+        # only meaningful for single-SKU inventory lanes.
+        is_lane = node.node_type in ("warehouse", "distributor", "retailer", "store", "shop")
         nodes[key] = {
+            "sku": network.get("node_skus", {}).get(key),
             "status": node.node_status,
+            "capacity": (node.inventory.capacity if node.inventory.capacity != float("inf") else None),
+            "inventory_position": node.position() if inventory is not None else None,
+            "pending_orders": getattr(node, "pending_orders", None),
+            "inbound_queued_units": queued if is_lane else None,
+            "inbound_outstanding_units": outstanding if is_lane else None,
+            "inbound_in_transit_units": outstanding - queued if is_lane else None,
+            "dropped_units": dropped,
             "inventory": inventory,
             "orders_received": getattr(stats, "demand_received", None),
             "production": getattr(stats, "total_products_manufactured", None),
@@ -167,8 +187,19 @@ def snapshot(network):
               "fulfillment_received": demand.stats.fulfillment_received}
         for key, demand in network["demands"].items()
     }
+    facilities = {}
+    for key, facility in network.get("facilities", {}).items():
+        lanes = {sku: nodes[member] for sku, member in facility["members"].items()}
+        statuses = {lane["status"] for lane in lanes.values()}
+        facilities[key] = {
+            "name": facility["name"],
+            "status": next(iter(statuses)) if len(statuses) == 1 else "partial",
+            "inventory_by_sku": lanes,
+        }
     return deepcopy({
         "time": network["env"].now,
+        "num_of_facilities": network.get("num_of_facilities", network["num_of_nodes"]),
+        "facilities": facilities,
         "summary": {key: network[key] for key in SUMMARY_KEYS},
         "nodes": nodes,
         "links": links,

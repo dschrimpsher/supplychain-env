@@ -1,0 +1,38 @@
+# One physical warehouse per facility; inventory is separated by SKU lane.
+schema_version: 1
+simulation: {duration: 60}
+materials:
+  - {id: A, name: Material A, extraction_quantity: 200, extraction_time: 1, mining_cost: 1, cost: 2}
+  - {id: B, name: Material B, extraction_quantity: 200, extraction_time: 1, mining_cost: 1, cost: 3}
+products:
+  - {id: C1, name: Component 1, manufacturing_cost: 2, manufacturing_time: 1, batch_size: 40, bill_of_materials: {A: 2}, sell_price: 8}
+  - {id: C2, name: Component 2, manufacturing_cost: 3, manufacturing_time: 1, batch_size: 20, bill_of_materials: {B: 1}, sell_price: 9}
+  - {id: P1, name: Finished product, manufacturing_cost: 5, manufacturing_time: 1, batch_size: 10, bill_of_materials: {C1: 2, C2: 1}, sell_price: 40}
+facilities:
+  - {id: W1, name: Primary component warehouse, members: [W1_C1, W1_C2]}
+  - {id: W2, name: Reserve component warehouse, members: [W2_C1, W2_C2]}
+nodes:
+  - {id: S1, name: Supplier A, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: A}
+  - {id: S2, name: Supplier B, node_type: supplier, capacity: 5000, initial_level: 5000, inventory_holding_cost: 0.01, raw_material: B}
+  - {id: F1, name: Component factory 1, node_type: factory, capacity: 500, initial_level: 200, inventory_holding_cost: 0.02, replenishment: {type: ss, s: 150, S: 500}, product: C1, product_sell_price: 8}
+  - {id: F2, name: Component factory 2, node_type: factory, capacity: 300, initial_level: 120, inventory_holding_cost: 0.02, replenishment: {type: ss, s: 100, S: 300}, product: C2, product_sell_price: 9}
+  - {id: W1_C1, name: Primary C1 stock, node_type: warehouse, sku: C1, capacity: 200, initial_level: 100, inventory_holding_cost: 0.05, replenishment: {type: ss, s: 80, S: 200}, product_buy_price: 8, product_sell_price: 10}
+  - {id: W1_C2, name: Primary C2 stock, node_type: warehouse, sku: C2, capacity: 120, initial_level: 60, inventory_holding_cost: 0.07, replenishment: {type: ss, s: 40, S: 120}, product_buy_price: 9, product_sell_price: 12}
+  - {id: W2_C1, name: Reserve C1 stock, node_type: warehouse, sku: C1, capacity: 200, initial_level: 100, inventory_holding_cost: 0.05, replenishment: {type: ss, s: 80, S: 200}, product_buy_price: 8, product_sell_price: 10}
+  - {id: W2_C2, name: Reserve C2 stock, node_type: warehouse, sku: C2, capacity: 120, initial_level: 60, inventory_holding_cost: 0.07, replenishment: {type: ss, s: 40, S: 120}, product_buy_price: 9, product_sell_price: 12}
+  - {id: F3, name: Assembly factory, node_type: factory, capacity: 60, initial_level: 40, inventory_holding_cost: 0.02, replenishment: {type: ss, s: 40, S: 60}, product: P1, product_sell_price: 40}
+  - {id: R1, name: Retailer, node_type: retailer, sku: P1, capacity: 40, initial_level: 40, inventory_holding_cost: 0.2, replenishment: {type: ss, s: 20, S: 40}, product_buy_price: 40, product_sell_price: 50}
+links:
+  - {id: L_S1_F1, source: S1, sink: F1, cost: 5, lead_time: 2}
+  - {id: L_S2_F2, source: S2, sink: F2, cost: 5, lead_time: 2}
+  - {id: L_F1_W1, source: F1, sink: W1_C1, cost: 5, lead_time: 2}
+  - {id: L_F2_W1, source: F2, sink: W1_C2, cost: 5, lead_time: 2}
+  - {id: L_F1_W2, source: F1, sink: W2_C1, cost: 5, lead_time: 2}
+  - {id: L_F2_W2, source: F2, sink: W2_C2, cost: 5, lead_time: 2}
+  - {id: L_W1_C1_F3, source: W1_C1, sink: F3, cost: 3, lead_time: 1}
+  - {id: L_W2_C1_F3, source: W2_C1, sink: F3, cost: 5, lead_time: 2}
+  - {id: L_W1_C2_F3, source: W1_C2, sink: F3, cost: 3, lead_time: 1}
+  - {id: L_W2_C2_F3, source: W2_C2, sink: F3, cost: 5, lead_time: 2}
+  - {id: L_F3_R1, source: F3, sink: R1, cost: 5, lead_time: 1}
+demands:
+  - {id: D1, name: Customers, demand_node: R1, order_interval: 1, order_quantity: 5}
