@@ -328,7 +328,7 @@ Allowed transitions:
 
 Every action requires explicit authority for the actor, link and action. Unknown actor, unmanaged relationship, unauthorized action, or invalid state transition is refused and logged, not silently applied. Qualification is an administrative state (not an empirical supplier certification assessment). Links not listed in `relationships` retain their ordinary eligible behavior and cannot be changed by the controller. Managed links are still physically constructed; activation enables **new** orders only if the native route and source are operational. Native outage recovery cannot change qualification or activation. Deactivation prevents new orders but does not cancel previously accepted orders, production or in-transit shipments. Activation wakes the native buyer's replenishment policy; it does not force an order or change its quantity. The adapter wraps each managed native link's `can_take_order` method before event execution, with no changes to SupplyNetPy itself.
 
-Requests execute in time order, preserving YAML order for ties. Time-zero requests are applied before native simulation events. Later requests run as ordinary SimPy events; their relative ordering with other simultaneous native events follows SimPy scheduling, and checkpoints at the same timestamp describe the state before those events. Actor identities are trusted simulation inputs, not an authentication/security boundary. An external caller can submit an action at a paused simulation boundary using `network["sourcing_controller"].apply(actor, link, action)` after `build_scenario`. State and audit copies are available through `snapshot()` and `audit`. Direct manipulation of native objects by trusted Python code is outside this authority layer. The external observation/step/action API, approval workflow delays, dynamic creation of new physical nodes/links, split purchasing, qualification criteria and external control of native order quantities are future work.
+Requests execute in time order, preserving YAML order for ties. Time-zero requests are applied before native simulation events. Later requests run as ordinary SimPy events; their relative ordering with other simultaneous native events follows SimPy scheduling, and checkpoints at the same timestamp describe the state before those events. Actor identities are trusted simulation inputs, not an authentication/security boundary. An external caller can submit an action at a paused simulation boundary using `network["sourcing_controller"].apply(actor, link, action)` after `build_scenario`. State and audit copies are available through `snapshot()` and `audit`. Direct manipulation of native objects by trusted Python code is outside this authority layer. The external observation/step/action API described below now uses this controller. Approval workflow delays, dynamic creation of new physical nodes/links, split purchasing, qualification criteria and external allocation of order quantities to particular routes are future work.
 
 ```bash
 python -m scsim.experiment_config configs/experiments/sourcing_authority_paired.yaml --output results/sourcing_authority_paired
@@ -492,3 +492,34 @@ python -m scsim.experiments.external_policy --output results/external_policy
 ```
 
 One 20-day deterministic pair gives 200/200 fulfilled units for both native (s,S) replenishment and the daily external example policy. The external policy submits four orders and incurs 20 transport charges versus 25 native; frequency/event-boundary differences mean these are not equivalent policies and there is no statistical comparison from one seed. [external_factory.yaml](configs/scenarios/external_factory.yaml) demonstrates manual factory quantities and activation of a reserve supplier during an outage.
+
+
+## Connected-network scaling benchmark
+
+`scsim.benchmark` expands the 13-site stochastic reference into a connected synthetic regional network: three global material suppliers feed many regional cells of three factories, three warehouses and four retailers. Up to nine extra retailers make the requested site count exact. Global supplier stock/capacity and material extraction quantities scale with the number of equivalent regions; downstream operations preserve the reference template. The 1,000-site graph is connected through globally shared material suppliers, not disconnected independent copies. No regional geographical or industrial calibration is implied.
+
+```bash
+python -m scsim.benchmark --sites 50 200 1000 --repeats 3 --output results/scaling
+```
+
+By default each size runs a control and a shared B-material supplier outage (starting one-third of the 60-day horizon and lasting half the horizon) with 5-day decision boundaries, seed 42 and native replenishment. The external controller is stepped with empty action lists; this measures the simulation and current observation/measurement overhead, **not** optimizer or RL inference time. For every size the benchmark checks identical offered-demand fingerprints across control, outage and repeats. Same-seed repetitions measure runtime variation, not sampling uncertainty in outcomes.
+
+Independent Python 3.12.16, published SupplyNetPy 0.5.1 run, 18 complete episodes (three repeats per size/case, untraced wall-clock timing):
+
+| Sites | Links | Demand streams | Offered units/run | Control median (s) | Outage median (s) |
+|---:|---:|---:|---:|---:|---:|
+| 50 | 106 | 23 | 7,054 | 0.332 | 0.285 |
+| 200 | 451 | 83 | 25,655 | 1.345 | 1.191 |
+| 1,000 | 2,291 | 403 | 124,156 | 8.061 | 9.995 |
+
+The 1,000-site control range was 7.908–10.273 seconds; shared-supplier outage range 9.559–11.107 seconds. Each run stepped through 12 decision boundaries and included environment initialization, snapshots and final resilience calculation. Timings exclude initial template creation, export and policy solving. These are measurements on the independent execution host, not a guarantee of laptop performance or a maximum network/event-density limit. The synthetic network sizes change topology/density and demand load; do not compare their fill rates as a scientific scaling effect.
+
+Optional memory profiling (separate run because tracing affects wall time):
+
+```bash
+python -m scsim.benchmark --sites 1000 --case control --trace-memory --output results/scaling_memory
+```
+
+The separate 1,000-site control memory profile measured 43.67 MiB peak traced Python allocation and 41.55 seconds with tracing enabled. This reports Python traced allocation peak for the constructed controller/episode, excluding initially generated template allocation; it is not full process RSS or memory used by native libraries. Benchmark directories contain CSV timings/metrics, network and demand fingerprints, and a JSON manifest of the input template, configuration and interpreter/package/platform information. Use new output directories for additional runs. Increasing the decision frequency, order event density, horizon, BOM complexity, number of products, or external policy computation can change performance substantially. Empirical calibration, deeper multi-tier industrial validation, parallel episodes and stress limits remain future work.
+
+Recorded independent benchmark evidence: [timing CSV](docs/benchmarks/2026-12-31_scaling.csv), [timing manifest](docs/benchmarks/2026-12-31_scaling_manifest.json), [memory CSV](docs/benchmarks/2026-12-31_memory.csv), [memory manifest](docs/benchmarks/2026-12-31_memory_manifest.json). The separate results are from synthetic inputs only.

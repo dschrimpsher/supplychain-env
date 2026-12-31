@@ -1,0 +1,2 @@
+sites,regions,links,demand_streams,case,repeat,seed,horizon,decision_interval,steps,network_sha256,demand_fingerprint,offered_units,fulfilled_units,fill_rate_pct,build_seconds,step_seconds,total_seconds,cpu_seconds,python_peak_mib
+1000,99,2291,403,control,1,42,60,5,12,3c5d574ee443a2f0cfa0e2695deae3d549b0308e278b176b177cc97343aa781f,2734461e451474050037981d98cd5b55832c477f00c01575550bba249cff60c7,124156,122495,98.66216695125487,6.8781462790000205,34.67440255200006,41.55254883100008,41.540810265000005,43.6719388961792

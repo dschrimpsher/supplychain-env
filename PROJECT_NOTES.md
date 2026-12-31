@@ -5,11 +5,11 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 208 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 218 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Next: large-network benchmarks, improved action granularity/observability, stochastic production and accounting.
-- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks or empirically calibrated study have been validated yet. Framework-independent paused decision API v1 is validated for sourcing and aggregate replenishment; exact supplier allocations, shared resource constraints and richer observation/action spaces remain pending.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Initial connected-network benchmarks through 1,000 sites complete. Next: improved action granularity/observability, empirical calibration, stochastic production and accounting.
+- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. Initial synthetic 50/200/1,000-site performance benchmarks complete. No empirically calibrated study or maximum scaling limit has been established. Framework-independent paused decision API v1 is validated for sourcing and aggregate replenishment; exact supplier allocations, shared resource constraints and richer observation/action spaces remain pending.
 
 ## 1. Purpose and scope
 
@@ -369,6 +369,24 @@ python -m scsim.experiments.external_policy --output results/external_policy
 python -m pytest -v
 ```
 
+### Connected synthetic network scaling benchmark (2026-12-31)
+
+Added [benchmark.py](src/scsim/benchmark.py). Generated networks have exactly N sites; three shared global A1/A2/B1 suppliers connect regional 10-site cells (factories, warehouses, retailers). Extra retailers fill the requested count and are distributed across regions. Global stock/capacity and extraction quantities scale with region equivalents; other parameters are retained from the stochastic reference fixture. This is a connected, synthetic reference-family workload, not an empirically calibrated large industrial topology.
+
+```bash
+python -m scsim.benchmark --sites 50 200 1000 --repeats 3 --output results/scaling
+```
+
+18 episodes completed independently using Python 3.12.16 and published SupplyNetPy 0.5.1, 60-day horizon, seed 42, 12 five-day decision steps per run, native policies with no-op external actions. Two cases per size: no disruption and global B1 outage at day 20 lasting 30 days. Each of three repeats uses the same seed for timing repeatability; per-size offered demand fingerprints match across all six runs. Timings include construction/reset, stepped observations and final resilience; exclude template generation, file export and optimizer/RL policy computation. No memory tracing in these time measurements.
+
+| Sites | Regional cells | Links | Demand streams | Offered units | Control median seconds | Shared outage median seconds |
+|---:|---:|---:|---:|---:|---:|---:|
+| 50 | 4 | 106 | 23 | 7,054 | 0.332 | 0.285 |
+| 200 | 19 | 451 | 83 | 25,655 | 1.345 | 1.191 |
+| 1,000 | 99 | 2,291 | 403 | 124,156 | 8.061 | 9.995 |
+
+1,000-site min–max wall times: control 7.908–10.273 s; outage 9.559–11.107 s. Same-seed service results repeated exactly within each case. Scaling is a first characterization of this configuration/event volume, not an established capacity limit or engineering SLA. Do not compare different size fill rates as a scientific treatment; topology and load mix differ. Separate 1,000-site control tracing run: 43.67 MiB peak traced Python allocations, 41.55 s traced wall time (not comparable to untraced timings). Excludes pre-generated config and native/process RSS. Raw evidence: [timings](docs/benchmarks/2026-12-31_scaling.csv), [timing manifest](docs/benchmarks/2026-12-31_scaling_manifest.json), [memory](docs/benchmarks/2026-12-31_memory.csv), [memory manifest](docs/benchmarks/2026-12-31_memory_manifest.json). These contain synthetic inputs only. Full independent suite: 218 passing tests, including 10 additions for exact connected sizes, validation, matching, export and heap profile. Broader density/event/horizon sweeps and laptop rerun pending.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -380,7 +398,7 @@ These are observations or open engineering questions, not established defects un
 - Manufacturing aggregate revenue (5300) minus external sales (100 x 30 = 3000) equals internal purchases (2300). Internal transfer accounting appears included in revenue and costs; reported profit is not automatically equivalent to consolidated accounting profit or cash flow.
 - Inventory purchases are expensed in the observed reported metrics; terminal inventory and goods in transit need explicit accounting to avoid finite-horizon reward artifacts.
 - SupplyNetPy 0.5.1 release notes identify a potentially double-counted destroyed-inventory cost addressed in later unreleased changes. Verify disruption semantics and cost accounting before using such metrics in evaluation.
-- No measured scaling limit is established. The initial five-node experiment does not demonstrate enterprise-scale fidelity.
+- Initial synthetic 1,000-node benchmark completed; maximum scaling limit and enterprise-scale empirical fidelity remain unestablished. Timing excludes external solver/learning computation.
 - Autonomous backend decisions must eventually be replaceable or constrained by an external controller; avoid allowing native policies to bypass authorized actions.
 
 ## 6. Architecture decisions and experiment design requirements
@@ -418,7 +436,8 @@ These are observations or open engineering questions, not established defects un
 - [x] Independent customer-service time-series, outage exposure, recovery confirmation/censoring, and transport-charge measurement.
 - [x] Paused external decision controller and replayable policy-driven experiment runs.
 - [ ] Extend time-series inventory/conservation metrics.
-- [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
+- [x] Initial connected synthetic 50, 200 and 1,000-node benchmark (not a maximum capability claim).
+- [ ] Benchmark larger/deeper topologies, multi-SKU density, longer horizons and more frequent controller steps.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
 - [x] Define framework-independent external observation/step API, scoped sourcing/replenishment requests and native-policy enable/disable at manual sites.
 - [ ] Extend action space to explicit route allocation, budgets, production control and richer state/observation design.
@@ -457,5 +476,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Added independent customer/transport observation, corrected offered-demand denominator and pairing, exported resilience cohort series and censored recovery metrics; 183 tests passed and reference 30-pair experiment rerun independently. |
 
 | 2026-12-31 | Added external API v1 with scoped quantity decisions, native-policy isolation, callback-driven paired experiment and exact action replay; 208 tests passed independently. |
+
+| 2026-12-31 | Added connected synthetic network generator and stepped scaling benchmark. Completed 18 repeated 50/200/1,000-site runs and one separate 1,000-site heap profile; documented raw evidence, 218 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
