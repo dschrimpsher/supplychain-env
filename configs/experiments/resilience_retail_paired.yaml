@@ -1,0 +1,12 @@
+schema_version: 1
+name: resilience_retail_paired
+baseline: resilience_retail_control
+seeds: [42]
+resilience:
+  bin_width: 5
+  target_fill_pct: 95
+  recovery_bins: 2
+  service_deadline: 0
+scenarios:
+  - ../scenarios/resilience_retail_control.yaml
+  - ../scenarios/resilience_retail_outage.yaml

@@ -239,7 +239,7 @@ scenarios:
   - ../scenarios/stochastic_shared_material_failure.yaml
 ```
 
-Alternatively, replace `replications` and `seed_start` with an explicit list such as `seeds: [42, 43, 44]`. Seeds must be distinct nonnegative integers. The runner overrides the seed in each scenario, requires matching durations and demand models/IDs, and checks final per-demand order counts and random-stream digests before accepting paired results. Other random streams align by stable entity ID and draw index, not necessarily by business order identity. Scenarios can differ in their supply topology or disruption schedule.
+Alternatively, replace `replications` and `seed_start` with an explicit list such as `seeds: [42, 43, 44]`. Seeds must be distinct nonnegative integers. The runner overrides the seed in each scenario, requires matching durations and demand models/IDs, and checks per-demand offered arrival times/quantities and random-stream digests before accepting paired results (including customers rejected by disrupted retailers). Other random streams align by stable entity ID and draw index, not necessarily by business order identity. Scenarios can differ in their supply topology or disruption schedule.
 
 The output directory must be new; existing results are never overwritten. Output files:
 
@@ -251,9 +251,11 @@ The output directory must be new; existing results are never overwritten. Output
 | `paired_summary.csv` | Summary of the per-seed differences against the baseline |
 | `sourcing.jsonl` | Per-run accept/deny audit of sourcing decisions and final relationship states |
 | `disruptions.jsonl` | One record per run: generated episodes, effective native outage windows, RNG digests and schedule fingerprint |
+| `resilience.jsonl` | Per-run customer-service, recovery, exposure, transport-cost reports and per-demand totals |
+| `resilience_bins.csv` | Arrival-cohort service and transaction-time transport cost by configurable time bin |
 | `manifest.json` | Effective seeds, input definitions and SHA-256 hashes, interpreter/dependency versions, Git revision/dirty status where detectable, and method definitions |
 
-The summaries report n, mean, sample standard deviation, extrema and nominal two-sided 95% Student t confidence intervals. The interval is computed on independent seed blocks (paired differences for comparisons), not on individual customer orders or checkpoints. For unlisted degrees of freedom, the runner uses the next lower tabulated t degrees of freedom, giving a slightly conservative critical value without an additional statistics dependency. Undefined metrics are omitted from their respective summaries; fewer than two observations leave the SD and interval blank. Fill rate is the mean of per-replication percentages, not a pooled ratio; paired differences in fill rate are percentage points. Intervals are unadjusted for multiple comparisons, not clipped to metric bounds, and assume independent replications and approximately normal sampling distributions of the means.
+The summaries report n, mean, sample standard deviation, extrema and nominal two-sided 95% Student t confidence intervals (per-scenario recovery confirmation proportions instead use Wilson score intervals). The interval is computed on independent seed blocks (paired differences for comparisons), not on individual customer orders or checkpoints. For unlisted degrees of freedom, the runner uses the next lower tabulated t degrees of freedom, giving a slightly conservative critical value without an additional statistics dependency. Undefined metrics are omitted from their respective summaries; fewer than two observations leave the SD and interval blank. Fill rate is the mean of per-replication percentages, not a pooled ratio; paired differences in fill rate are percentage points. Intervals are unadjusted for multiple comparisons, not clipped to metric bounds, and assume independent replications and approximately normal sampling distributions of the means.
 
 Example independent run (seeds 42–71, published SupplyNetPy 0.5.1): control mean customer fill rate 99.05%; disrupted mean 89.23%; paired mean difference -9.81 percentage points (95% CI -11.72 to -7.90). The outage reduced fulfillment by a mean of 118.27 units (95% CI for scenario-minus-control -141.58 to -94.95). All 30 pairs matched on customer-demand inputs. These are simulated synthetic results, not empirical estimates or evidence of the effect of governance policies.
 
@@ -341,3 +343,54 @@ The synthetic deterministic comparison uses the same 44-day network, 220 units o
 | Denied actions | 2 (not authorized) | 2 (invalid transition) |
 
 The delay is illustrative, chosen to exercise service impact: an earlier central approval on day 22 also filled all demand in this fixture. This is one deterministic seed block, not evidence that delegated governance is generally superior; no confidence interval is reported. `require_matched_disruptions: true` verifies the paired outage schedule, and the runner always verifies matched demand. Action counts appear in CSV metrics, while `sourcing.jsonl` retains per-action time, actor, relationship, transition, decision/reason, orders placed as of the request, physical/order availability and final state. Checkpoint snapshots expose managed relationship state separately from native physical status.
+
+
+## Independent resilience measurement
+
+Scenario runs now attach a passive observer to native customer arrival and completed-delivery callbacks and native transport order/dispatch callbacks before advancing the environment. It does not draw randomness, change procurement, or introduce simulation events. It reconciles observed admitted arrivals and deliveries with per-demand native counters, and observed transport orders/charges with native counters. SupplyNetPy itself is unmodified. The adapter is pinned to 0.5.1 and depends on its delivery and order-recording callbacks.
+
+**Important metric correction:** native `demand_by_customers` excludes customers who approach a disrupted customer-facing site and are turned away. The experiment's `customer_demand_units` and fill-rate denominator now count **all offered demand**, including such rejected orders. `native_customer_placed_units` and `customer_rejected_disrupted_units` expose the distinction. Pairing now fingerprints offered arrival time and quantity per customer stream, rather than policy-dependent admitted counts. Old experiment CSVs using the prior denominator or fingerprint should not be combined with new outputs without recomputation; examples where only upstream suppliers failed retain the same denominator. `customer_unfulfilled_units` is units not delivered by the exclusive horizon, not necessarily permanently lost sales.
+
+The experiment may optionally declare measurement settings (shown here with defaults):
+
+```yaml
+resilience:
+  bin_width: 5
+  target_fill_pct: 95
+  recovery_bins: 2
+  service_deadline: 0
+```
+
+Time values use the network's simulation units (days in these fixtures). The service deadline is the allowed delivery delay after arrival, not a new rule imposed on the simulator. For current zero-lead-time, zero-tolerance customer fixtures, the default measures immediate delivery. Python users can override the settings via `run_scenario(scenario, measurement={...})`. All scenarios in an experiment share the same settings. Observation bins start at zero; measurement does not depend on declared checkpoints.
+
+| Metric | Definition |
+|---|---|
+| Customer horizon fill rate | Delivered by horizon / all offered demand |
+| On-time fill rate | Units received by their individual SLA deadline / offered units whose deadline is strictly before horizon |
+| Minimum bin fill rate | Lowest on-time unit fill among fully observable, nonempty arrival cohorts |
+| Time below target | Sum of observable bin widths where on-time fill is below target |
+| Service deficit area | Sum of bin width × max(0, target minus observed fill in percentage points) |
+| Outage exposure | Union of scheduled outage time across targets; target-time exposure separately sums each native target's scheduled windows |
+| Recovery onset | Delay from final scheduled outage end to start of first confirmed sustained above-target streak |
+| Recovery confirmation | Delay from final scheduled outage end to end of the required consecutive full, mature bins meeting or exceeding target, including SLA observation lag |
+| Transport charges | Recorded link order charges plus customer delivery dispatch charges, with separate within-outage and after-final-outage sums; also per fulfilled unit |
+
+Deliveries are attributed to the order's arrival cohort, not to the period when delivery happens. This avoids treating catch-up shipments from older orders as service of new demand. A bin is fully observable when its end plus the deadline is no later than the exclusive horizon; rows with no matured demand have an undefined fill rate and break recovery streaks. Time/area metrics use only fully observable, nonempty bins, and report observed time alongside them. Final partial bins can contribute to service/time metrics but not to recovery confirmation. The time bins are retrospective cohort-level measures, not instantaneous physical inventory measures or a live decision observation API.
+
+Recovery is defined after the **last** scheduled outage in a run, not after every overlapping event. No outage yields undefined recovery time/status `no_outage`; an unconfirmed recovery yields a blank time/status `not_confirmed_by_horizon` and the available follow-up time. These are censoring/observation outcomes, not a declaration that the system never recovered. Confirmation and onset times summarized across replications are conditional on confirmation; compare confirmation proportions and follow-up as well. The Wilson interval applies to the per-scenario confirmation proportion (with at least two observations); paired metric differences retain the nominal t method. No survival analysis or imputed recovery time is provided.
+
+Transport charges are observed at order placement/dispatch time, not receipt, and are not a cost of repair, consolidated profit, or the incremental cost of a counterfactual recovery. No internal transfer-payment valuation or opportunity-cost penalty is added. Fewer orders may lower transport costs even while service worsens. The arrival-cohort bins include transport charges separately by transaction time. Aggregate unit fill and per-unit costs pool distinct SKUs; interpret them only when unit weighting is meaningful. Per-demand totals allow disaggregation. The ledger retains arrival and delivery records in memory during a run; large-network/event-volume performance remains unbenchmarked.
+
+### Hand-checkable example
+
+```bash
+python -m scsim.experiment_config configs/experiments/resilience_retail_paired.yaml --output results/resilience_retail_paired
+```
+
+A 20-day retailer run has 10 units of offered demand every day. The retailer is disrupted on days 5–10. With the default five-day bins, control fill is 100% throughout and outage fill is 100%, 0%, 100%, 100% by cohort. Of 200 offered units, 150 are delivered, 50 are rejected, and fill rate is 75% (not the misleading native placed-demand ratio of 150/150). Time below the 95% target is 5 days, deficit area is 475 percentage-point-days, recovered service starts at day 10 in the observed bins, and confirmation occurs at day 20 (10 days after restoration of physical availability). Total transport charges are 25 control and 20 disrupted; lower transport expenditure here reflects fewer orders, not superior resilience. These are single-seed deterministic results, so there is no uncertainty interval.
+
+The existing 30-pair stochastic shared-material outage now also reports mean time below target (4.83 control, 19.50 disrupted days) and mean deficit area (10.74 vs 531.92 percentage-point-days). With the last outage ending at day 50 and a 60-day horizon, 2 of 30 disrupted runs meet the two-bin recovery confirmation rule by the horizon (6.67%, nominal Wilson 95% CI 1.85%–21.32%); 28 remain unconfirmed at cutoff. The settings and horizon are illustrative, not calibrated methodology or evidence of governance superiority. A longer follow-up horizon would be needed to characterize the remaining recovery times.
+
+```bash
+python -m scsim.experiment_config configs/experiments/shared_material_paired.yaml --output results/resilience_reference
+```

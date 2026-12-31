@@ -18,14 +18,23 @@ import yaml
 from scsim.config_validation import ConfigError, fields, validate_seed
 from scsim.network_config import UniqueLoader
 from scsim.scenario_config import Scenario, load_scenario, run_scenario
+from scsim.resilience import measurement_settings
 
 
 METRICS = (
     "customer_demand_units", "customer_fulfilled_units", "customer_fill_rate_pct",
-    "customer_unfulfilled_units", "native_lost_sales_units",
+    "customer_unfulfilled_units", "customer_rejected_disrupted_units", "native_customer_placed_units",
+    "native_lost_sales_units",
     "native_disruption_lost_sales_units", "native_backorder_units",
     "native_transportation_cost", "native_revenue", "native_total_cost", "native_profit",
     "sourcing_accepted_actions", "sourcing_denied_actions",
+    "resilience_on_time_fill_pct", "resilience_matured_demand_units", "resilience_min_bin_fill_pct",
+    "resilience_observed_time", "resilience_below_target_time", "resilience_deficit_pp_time",
+    "resilience_outage_time", "resilience_target_outage_time", "resilience_recovery_time",
+    "resilience_recovery_onset_time",
+    "resilience_recovery_confirmed", "resilience_recovery_followup_time", "resilience_transport_order_cost",
+    "resilience_transport_during_outage_cost", "resilience_transport_post_outage_cost",
+    "resilience_transport_cost_per_fulfilled_unit",
 )
 
 # Upper-rounded 97.5% Student t quantiles. For unlisted degrees of freedom,
@@ -60,6 +69,7 @@ class ExperimentResult:
     manifest: dict
     schedules: list
     sourcing_audits: list
+    resilience_reports: list
 
 
 def _seeds(definition):
@@ -111,7 +121,7 @@ def load_experiment(path):
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
     fields(definition, ("schema_version", "name", "baseline", "scenarios"),
-           "experiment", ("seeds", "replications", "seed_start", "require_matched_disruptions"))
+           "experiment", ("seeds", "replications", "seed_start", "require_matched_disruptions", "resilience"))
     if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
         raise ConfigError("Unsupported experiment schema_version; expected 1")
     for key in ("name", "baseline"):
@@ -126,6 +136,9 @@ def load_experiment(path):
     seeds = _seeds(definition)
     cases = tuple((p, load_scenario(path.parent / p)) for p in paths)
     _validate_cases(definition, cases)
+    if "resilience" in definition and definition["resilience"] is None:
+        raise ConfigError("resilience: expected mapping")
+    measurement_settings(definition.get("resilience"), cases[0][1].definition["simulation"]["duration"])
     return Experiment(definition, seeds, cases)
 
 
@@ -148,30 +161,49 @@ def summarize(values):
     return result
 
 
+def summarize_confirmation(values):
+    """Wilson score CI for a per-scenario recovery confirmation proportion."""
+    values = [v for v in values if v is not None]
+    result = summarize(values)
+    n = result["n"]
+    if n >= 2:
+        p = result["mean"]
+        z = 1.959963984540054
+        denominator = 1 + z * z / n
+        center = (p + z * z / (2 * n)) / denominator
+        margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denominator
+        result.update(ci95_low=max(0, center - margin), ci95_high=min(1, center + margin),
+                      critical_df=None)
+    return result
+
+
 def _sha(value):
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _metrics(result):
-    demand = result["demand_by_customers"][1]
-    fulfilled = result["fulfillment_received_by_customers"][1]
     audit = result["sourcing_audit"]
-    return dict(zip(METRICS, (
-        demand, fulfilled, 100 * fulfilled / demand if demand else None,
-        demand - fulfilled, result["lost_sales"][1], result["disruption_lost_sales"][1],
-        result["backorders"][1], result["transportation_cost"], result["revenue"],
-        result["total_cost"], result["profit"],
-        sum(row["accepted"] for row in audit), sum(not row["accepted"] for row in audit),
-    )))
+    metrics = {
+        **result["resilience"]["metrics"],
+        "native_customer_placed_units": result["demand_by_customers"][1],
+        "native_lost_sales_units": result["lost_sales"][1],
+        "native_disruption_lost_sales_units": result["disruption_lost_sales"][1],
+        "native_backorder_units": result["backorders"][1],
+        "native_transportation_cost": result["transportation_cost"],
+        "native_revenue": result["revenue"], "native_total_cost": result["total_cost"],
+        "native_profit": result["profit"],
+        "sourcing_accepted_actions": sum(row["accepted"] for row in audit),
+        "sourcing_denied_actions": sum(not row["accepted"] for row in audit),
+    }
+    return {key: metrics[key] for key in METRICS}
 
 
 def _demand_fingerprint(result):
+    # Exogenous arrivals include orders refused by a disrupted retailer.
     final = max(result["scenario_snapshots"].values(), key=lambda snap: snap["time"])
-    # Only placed demand, not policy-dependent fulfillment. Sample digests
-    # distinguish demand streams that have equal totals but different draws.
     return _sha({
-        "placed": {key: data["demand_placed"] for key, data in final["demands"].items()},
+        "offered": result["resilience"]["demand_fingerprints"],
         "streams": final["random_streams"].get("demand", {}),
     })
 
@@ -229,12 +261,16 @@ def _manifest(experiment):
         "source": _git(Path(__file__).resolve().parents[2]),
         "backend_source": _backend_source(),
         "confidence_interval": "Nominal two-sided 95% Student t, conservative tabulated df; "
-                               "sample SD, independent replication or paired-difference units",
+                               "sample SD, independent replication or paired-difference units; Wilson score for per-scenario recovery confirmation proportion",
         "difference_direction": "scenario minus baseline",
-        "fill_rate": "100 * customer units fulfilled / customer units demanded for each replication",
-        "demand_fingerprint": "SHA-256 of final per-demand placed counts and demand stream digests",
+        "fill_rate": "100 * customer units delivered by horizon / offered customer units (including rejected)",
+        "demand_fingerprint": "SHA-256 of per-demand offered arrival digests and demand stream digests",
         "disruption_fingerprint": "SHA-256 of canonical effective outage windows",
         "require_matched_disruptions": experiment.definition.get("require_matched_disruptions", False),
+        "resilience": measurement_settings(experiment.definition.get("resilience"),
+                                            experiment.cases[0][1].definition["simulation"]["duration"]),
+        "resilience_recovery": "Confirmation delay from final scheduled outage end; blank if not confirmed; conditional summaries only",
+        "resilience_transport": "Order-time link charges and customer delivery dispatch charges; not consolidated financial cost",
         "native_metrics": "SupplyNetPy aggregates; internal transfers and different SKUs may be included",
     }
 
@@ -244,14 +280,14 @@ def run_experiment(experiment):
     _validate_cases(experiment.definition, experiment.cases)
     baseline = experiment.definition["baseline"]
     names = [scenario.definition["name"] for _, scenario in experiment.cases]
-    runs, pairs, schedules, sourcing_audits = [], [], [], []
+    runs, pairs, schedules, sourcing_audits, resilience_reports = [], [], [], [], []
     for seed in experiment.seeds:
         block = {}
         for _, scenario in experiment.cases:
             # Explicit per-replication seed overrides the source scenario seed.
             case = deepcopy(scenario.definition)
             case["simulation"]["seed"] = seed
-            result = run_scenario(Scenario(case, scenario.network))
+            result = run_scenario(Scenario(case, scenario.network), measurement=experiment.definition.get("resilience"))
             name = case["name"]
             realized = result["scenario_disruptions"]
             fingerprint = _sha(realized["windows"])
@@ -263,6 +299,7 @@ def run_experiment(experiment):
             controller = result.get("sourcing_controller")
             sourcing_audits.append({"scenario": name, "seed": seed, "actions": result["sourcing_audit"],
                                     "final": controller.snapshot() if controller is not None else None})
+            resilience_reports.append({"scenario": name, "seed": seed, **result["resilience"]})
             block[name] = row
             runs.append(row)
         control = block[baseline]
@@ -283,7 +320,8 @@ def run_experiment(experiment):
             pairs.append(paired)
     summary = [
         {"scenario": name, "metric": key,
-         **summarize([row[key] for row in runs if row["scenario"] == name])}
+         **(summarize_confirmation if key == "resilience_recovery_confirmed" else summarize)(
+             [row[key] for row in runs if row["scenario"] == name])}
         for name in names for key in METRICS
     ]
     paired_summary = [
@@ -291,7 +329,7 @@ def run_experiment(experiment):
          **summarize([row[key] for row in pairs if row["scenario"] == name])}
         for name in names if name != baseline for key in METRICS
     ]
-    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment), schedules, sourcing_audits)
+    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment), schedules, sourcing_audits, resilience_reports)
 
 
 def write_results(result, output_dir):
@@ -316,6 +354,18 @@ def write_results(result, output_dir):
     with (output_dir / "sourcing.jsonl").open("w", encoding="utf-8") as stream:
         for audit in result.sourcing_audits:
             stream.write(json.dumps(audit, allow_nan=False) + "\n")
+    with (output_dir / "resilience.jsonl").open("w", encoding="utf-8") as stream:
+        for report in result.resilience_reports:
+            stream.write(json.dumps(report, allow_nan=False) + "\n")
+    with (output_dir / "resilience_bins.csv").open("w", encoding="utf-8", newline="") as stream:
+        columns = ("scenario", "seed", "start", "end", "offered_units", "delivered_by_horizon_units",
+                   "matured_offered_units", "on_time_units", "rejected_at_disrupted_site_units",
+                   "on_time_fill_pct", "fully_observable", "full_width", "transport_order_cost")
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        for report in result.resilience_reports:
+            for row in report["bins"]:
+                writer.writerow({"scenario": report["scenario"], "seed": report["seed"], **row})
     # Write manifest last, so its presence indicates the CSVs were exported.
     (output_dir / "manifest.json").write_text(
         json.dumps(result.manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8")

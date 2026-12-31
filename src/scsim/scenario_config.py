@@ -13,6 +13,7 @@ import SupplyNetPy.Components as scm
 
 from scsim.disruption_models import realize, schedule_map, validate_models
 from scsim.sourcing import SourcingController, validate_sourcing
+from scsim.resilience import CustomerLedger, make_report, measurement_settings
 from scsim.network_config import (
     ConfigError, SUMMARY_KEYS, UniqueLoader, build_network, fields,
     load_config, number, validate, validate_seed,
@@ -165,6 +166,7 @@ def build_scenario(scenario):
                          node_options=options["node"], link_options=options["link"],
                          seed=scenario.definition["simulation"].get("seed"))
     network["scenario_disruptions"] = realized
+    network["customer_ledger"] = CustomerLedger(network)
     if "sourcing" in scenario.definition:
         configuration = scenario.definition["sourcing"]
         controller = SourcingController(network, configuration, scenario.definition["simulation"]["duration"])
@@ -242,11 +244,12 @@ def snapshot(network):
     })
 
 
-def run_scenario(scenario, *, logging=False):
+def run_scenario(scenario, *, logging=False, measurement=None):
     """Run to the named checkpoints and horizon; return native results + snapshots."""
-    network = build_scenario(scenario)
     definition = scenario.definition
     horizon = definition["simulation"]["duration"]
+    settings = measurement_settings(measurement, horizon)
+    network = build_scenario(scenario)
     checkpoints = dict(definition.get("checkpoints", {}))
     if horizon not in checkpoints.values():
         checkpoints["final"] = horizon
@@ -259,6 +262,7 @@ def run_scenario(scenario, *, logging=False):
     network["scenario_snapshots"] = snapshots
     controller = network.get("sourcing_controller")
     network["sourcing_audit"] = controller.audit if controller is not None else []
+    network["resilience"] = make_report(network, horizon, settings)
     return network
 
 
@@ -283,6 +287,7 @@ def main():
         "seed": result["scenario_seed"],
         "disruptions": result["scenario_disruptions"],
         "sourcing_audit": result["sourcing_audit"],
+        "resilience": result["resilience"],
         "checkpoints": result["scenario_snapshots"],
     }, indent=2, allow_nan=False, default=lambda value: value.item()))
 

@@ -1,0 +1,5 @@
+schema_version: 1
+name: resilience_retail_control
+network: ../basic_inventory.yaml
+simulation: {duration: 20, seed: 42}
+disruptions: []

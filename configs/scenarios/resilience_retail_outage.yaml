@@ -1,0 +1,6 @@
+schema_version: 1
+name: resilience_retail_outage
+network: ../basic_inventory.yaml
+simulation: {duration: 20, seed: 42}
+disruptions:
+  - {target_type: node, target: R1, start: 5, duration: 5}

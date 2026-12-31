@@ -5,10 +5,10 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 165 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 183 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Next: independent metrics, stochastic production times, and a full external decision controller.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. Next: full external decision controller, stochastic production times, and large-network benchmarks.
 - Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks or empirically calibrated study have been validated yet. A narrow sourcing action API is validated; the full external decision interface remains pending.
 
 ## 1. Purpose and scope
@@ -336,6 +336,24 @@ python -m scsim.experiment_config configs/experiments/sourcing_authority_paired.
 python -m pytest -v
 ```
 
+### Independent customer service and resilience measurement (2026-12-31)
+
+Added [resilience.py](src/scsim/resilience.py), event observer and measurement/report functions plus [retailer outage contrast](configs/experiments/resilience_retail_paired.yaml). The observer wraps each live demand's customer and completed-delivery callbacks and link order/customer delivery-cost callbacks before native events execute. There is no change to event order, RNG, or SupplyNetPy source. Observed admitted arrivals, delivered units and transport order counts/total costs reconcile with native counters. It is a version-specific adapter and retains per-order arrival/delivery records in memory; scalability is unbenchmarked.
+
+**Corrected denominator:** native placed customer demand excludes an order refused because its customer-facing site is disrupted. Earlier experiment `customer_demand_units` used that native aggregate. The new metric counts all offered customer demand, including direct disruption rejections; native placed demand and rejected units are separately reported. Pairing now hashes per-stream offered time and quantity sequences, including rejected orders, plus demand-stream digests. Thus direct retailer outage can be compared with its control without a false unmatched-demand failure or inflated fill rate. Old outputs with the prior fingerprint/denominator require recomputation before pooling. The previous shared-material contrast is unaffected because customer-facing sites remained operational.
+
+The experiment-level `resilience` settings (defaults: five-day bins, 95% on-time unit target, two consecutive complete bins, zero-day SLA) define arrival-cohort fill, horizon fill, observed and below-target time, deficit area, scheduled calendar/target outage exposure, post-final-outage confirmed recovery onset/confirmation and follow-up. Delivery is attributed to origin cohort; orders with deadlines at or beyond the exclusive horizon are not mature for SLA evaluation. Empty bins are undefined, and recovery requires consecutive full, fully observable nonempty bins meeting the target. No outage has undefined recovery; unconfirmed recovery is censored, not zero. Time summaries for confirmed runs are conditional, with confirmation proportion reported separately (Wilson intervals for that per-scenario proportion, nominal t elsewhere). No survival estimation. Cost is event-based transport only, including order-time within-outage and post-last-outage charges; not a consolidated cost of recovery. Full economic accounting, per-product weights, time-dependent physical conservation, and dynamic-controller observations remain separate tasks.
+
+Deterministic hand-check: direct retailer outage days 5–10 in a 20-day run with demand 10/day. Native placed demand is 150; offered demand 200, delivered 150, rejected 50, true fill 75%. Cohort fill is 100/0/100/100%; deficit 475 pp-days, 5 days below target, confirmed recovery streak onset day 10 and confirmation day 20. Transport charges 25 control vs 20 disrupted, not cost savings attributable to resilience. Matched offered demand verified.
+
+Reran 30-pair shared-material experiment, 60 simulations with matching offered demand. Mean below target 4.83 vs 19.50 days; mean deficit area 10.74 vs 531.92 pp-days. Of 30 disrupted runs, 2 confirmed service recovery by day 60 (6.67%; Wilson 95% CI 1.85–21.32%), 28 unconfirmed with only 10 days of post-outage follow-up. Those unconfirmed times are not averaged as zero or imputed. Same synthetic inputs, not calibrated resilience estimates. Longer follow-up needed for recovery characterization. Independent published 0.5.1 run: 183 tests passed, 18 additions, including native delayed-delivery reconciliation, direct retailer outage pairing, cohort boundaries, empty/censored bins, overlapping exposure, transport charges, measurement validation, checkpoint independence and exports. Workstation editable-fork rerun pending.
+
+```bash
+python -m scsim.experiment_config configs/experiments/resilience_retail_paired.yaml --output results/resilience_retail_paired
+python -m scsim.experiment_config configs/experiments/shared_material_paired.yaml --output results/resilience_reference
+python -m pytest -v
+```
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -382,7 +400,8 @@ These are observations or open engineering questions, not established defects un
 - [x] Implement a replication runner for paired scenarios and uncertainty summaries.
 - [x] Model pre-existing candidate supplier relationships with qualification/activation/deactivation and audited, scoped authorization; distinguish these from automatic failover.
 - [ ] Add dynamic physical topology, qualification criteria and approval workflows if research requires them.
-- [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
+- [x] Independent customer-service time-series, outage exposure, recovery confirmation/censoring, and transport-charge measurement.
+- [ ] Extend time-series inventory/conservation metrics and build experiment controller with paused decision boundaries.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
 - [ ] Build empirical calibration adapters after the input requirements and data provenance are confirmed.
 - [ ] Define external observation/action interfaces and native-policy enable/disable behavior.
@@ -417,5 +436,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Implemented seeded recurring and grouped disruptions, pre-realized schedules, explicit replay, paired schedule checks and outage audit export; 148 tests passed and 30-pair example completed independently. |
 
 | 2026-12-31 | Added link-scoped sourcing authorization/state machine, scripted/live requests and decision audit exports. Verified deterministic matched authority contrast and 165 passing tests independently. |
+
+| 2026-12-31 | Added independent customer/transport observation, corrected offered-demand denominator and pairing, exported resilience cohort series and censored recovery metrics; 183 tests passed and reference 30-pair experiment rerun independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
