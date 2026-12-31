@@ -217,3 +217,42 @@ python -m scsim.scenario_config configs/scenarios/stochastic_shared_material_fai
 Within each paired seed, demand is identical across disruption conditions; tests compare every customer's arrival and quantity fingerprints, including checkpoint values. These two example replications demonstrate deterministic replay, not a statistical estimate of resilience or empirical calibration. Independent replicated experiments and uncertainty summaries are later work.
 
 See [PROJECT_NOTES.md](PROJECT_NOTES.md) for the roadmap.
+
+## Paired replication experiments
+
+The experiment runner compares scenario outcomes under matched exogenous customer demand, using a fresh simulation per scenario and seed. The example uses the stochastic reference network and a 30-day shared-material supplier outage, with 30 independent seed blocks (60 simulations).
+
+```bash
+python -m scsim.experiment_config configs/experiments/shared_material_paired.yaml --output results/shared_material_paired
+```
+
+An experiment file references scenario YAML files relative to its own location. The named baseline must match one of the scenario names.
+
+```yaml
+schema_version: 1
+name: shared_material_paired
+baseline: stochastic_control
+replications: 30
+seed_start: 42
+scenarios:
+  - ../scenarios/stochastic_control.yaml
+  - ../scenarios/stochastic_shared_material_failure.yaml
+```
+
+Alternatively, replace `replications` and `seed_start` with an explicit list such as `seeds: [42, 43, 44]`. Seeds must be distinct nonnegative integers. The runner overrides the seed in each scenario, requires matching durations and demand models/IDs, and checks final per-demand order counts and random-stream digests before accepting paired results. Other random streams align by stable entity ID and draw index, not necessarily by business order identity. Scenarios can differ in their supply topology or disruption schedule.
+
+The output directory must be new; existing results are never overwritten. Output files:
+
+| File | Contents |
+|---|---|
+| `runs.csv` | One row per scenario and seed, including customer-demand fingerprint and metrics |
+| `summary.csv` | Per-scenario metric summaries |
+| `pairs.csv` | One row per nonbaseline scenario and seed; metrics are scenario minus baseline |
+| `paired_summary.csv` | Summary of the per-seed differences against the baseline |
+| `manifest.json` | Effective seeds, input definitions and SHA-256 hashes, interpreter/dependency versions, Git revision/dirty status where detectable, and method definitions |
+
+The summaries report n, mean, sample standard deviation, extrema and nominal two-sided 95% Student t confidence intervals. The interval is computed on independent seed blocks (paired differences for comparisons), not on individual customer orders or checkpoints. For unlisted degrees of freedom, the runner uses the next lower tabulated t degrees of freedom, giving a slightly conservative critical value without an additional statistics dependency. Undefined metrics are omitted from their respective summaries; fewer than two observations leave the SD and interval blank. Fill rate is the mean of per-replication percentages, not a pooled ratio; paired differences in fill rate are percentage points. Intervals are unadjusted for multiple comparisons, not clipped to metric bounds, and assume independent replications and approximately normal sampling distributions of the means.
+
+Example independent run (seeds 42–71, published SupplyNetPy 0.5.1): control mean customer fill rate 99.05%; disrupted mean 89.23%; paired mean difference -9.81 percentage points (95% CI -11.72 to -7.90). The outage reduced fulfillment by a mean of 118.27 units (95% CI for scenario-minus-control -141.58 to -94.95). All 30 pairs matched on customer-demand inputs. These are simulated synthetic results, not empirical estimates or evidence of the effect of governance policies.
+
+Native cost, revenue, lost-sales and backorder metrics retain SupplyNetPy's aggregation semantics and are explicitly prefixed `native_`. They should not be interpreted as independently reconciled consolidated accounts. For an editable backend, the manifest attempts to record the checkout revision and dirty state; a null value means it could not be determined. Record the editable fork revision manually if needed, and keep private calibrated inputs and outputs out of this public repository. Runs execute sequentially; a scaling benchmark remains future work.

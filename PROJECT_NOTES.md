@@ -5,11 +5,11 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2026-12-31
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 116 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 133 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
-- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Next: replicated experiment runner, stochastic production/disruption semantics, and independent metrics.
-- No large-network performance benchmarks, formal stochastic replication studies, or external decision integration have been validated yet. Seeded replay and paired demand are verified.
+- YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Next: stochastic production/disruption semantics, independent metrics, and external decision controls.
+- Seeded replay and paired demand are verified, including a synthetic 30-pair replication example. No large-network performance benchmarks, empirically calibrated study, or external decision integration have been validated yet.
 
 ## 1. Purpose and scope
 
@@ -288,6 +288,28 @@ python -m scsim.scenario_config configs/scenarios/stochastic_shared_material_fai
 python -m pytest -v
 ```
 
+
+### Paired replication experiment runner
+
+Added [experiment_config.py](src/scsim/experiment_config.py), [shared_material_paired.yaml](configs/experiments/shared_material_paired.yaml), and regression tests. A versioned experiment references existing scenarios and names a baseline. Each seed runs every scenario on a fresh environment. Validation requires matching horizon and exogenous demand IDs/distributions; final per-demand placed counts and stream digests must match before computing any paired comparisons. The seed block is the unit of replication.
+
+```bash
+python -m scsim.experiment_config configs/experiments/shared_material_paired.yaml --output results/shared_material_paired
+```
+
+The runner exports raw run rows, scenario summaries, per-seed differences (scenario minus baseline), paired difference summaries, and a JSON manifest of effective seeds, input definitions/hashes, package versions, and detectable Git revision/dirty state for the project and editable backend. The directory must not already exist. Output contains parsed input definitions; keep private empirical inputs/outputs outside public Git history.
+
+Independent published-package validation (Python 3.12.16, same versions as the preceding stochastic milestone): 60 runs (30 pairs, seeds 42–71); all demand fingerprints matched. The synthetic shared-material outage produced:
+
+| Metric | Control mean | Outage mean | Paired mean difference | Nominal 95% CI on difference |
+|---|---:|---:|---:|---:|
+| Customer fill rate (%) | 99.05 | 89.23 | -9.81 pp | -11.72 to -7.90 pp |
+| Customer fulfilled units | 1196.33 | 1078.07 | -118.27 | -141.58 to -94.95 |
+
+These intervals use sample SD and Student t critical values rounded upward; where the actual degrees of freedom are unlisted, use the next lower tabulated df. No extra statistics package is required. Fewer than two nonmissing replicates leave SD/CI undefined. The intervals are unadjusted for multiple comparisons; independence and approximate normal sampling distributions are assumptions, not verified for all research scenarios. Fill rates are per-replication percentages, not pooled across orders. Native economic metrics remain unvalidated as consolidated accounts. The example is a synthetic disruption contrast, not a calibrated estimate or a test of governance/learning policies.
+
+Independent suite: 133 passed, including 17 new tests for configuration validation, matched demand and mismatches, replay, per-pair differences, statistical edge cases and exports. Workstation rerun with the editable fork remains pending. No SupplyNetPy source changes; sequential execution, stochastic disruptions and scaling benchmarks remain outstanding.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -330,7 +352,7 @@ These are observations or open engineering questions, not established defects un
 - [ ] Model pooled storage, labor/transport capacity and other cross-SKU interactions where required; validate deeper industrial networks.
 - [x] Implement seeded stochastic demand/lead-time distributions and verify independent stream replay.
 - [ ] Extend stochastic inputs to manufacturing/extraction times and disruption schedules.
-- [ ] Implement a replication runner for paired scenarios and uncertainty summaries.
+- [x] Implement a replication runner for paired scenarios and uncertainty summaries.
 - [ ] Model candidate supplier qualification/activation and deactivation as auditable, authorized decisions; distinguish these from automatic failover.
 - [ ] Extend checkpoint snapshots to independent time-series metrics, event/audit history and an experiment controller.
 - [ ] Benchmark 50, 200 and 1,000-node networks; targets only, not established capabilities.
@@ -361,5 +383,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Implemented direct multi-stage component manufacturing and dormant eligible reserve source, with physical balance tests; 76 passed independently. |
 | 2026-12-31 | Added multi-SKU physical facility groups, typed component warehouse routing and facility/SKU-level outages; 93 tests passed independently. |
 | 2026-12-31 | Implemented independent seeded demand/transport streams, distribution validation and paired stochastic reference scenarios; 116 tests passed independently. |
+
+| 2026-12-31 | Added experiment YAML, paired replications, uncertainty/CSV exports and reproducibility manifest. Verified 60 runs/30 matched pairs and 133 passing tests independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

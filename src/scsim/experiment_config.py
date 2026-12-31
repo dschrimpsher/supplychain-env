@@ -1,0 +1,317 @@
+"""Run paired scenario replications and export auditable research summaries."""
+import argparse
+from copy import deepcopy
+import csv
+from dataclasses import dataclass
+import hashlib
+from importlib.metadata import PackageNotFoundError, distribution, version
+import json
+import math
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+from urllib.parse import unquote, urlparse
+
+import yaml
+
+from scsim.config_validation import ConfigError, fields, validate_seed
+from scsim.network_config import UniqueLoader
+from scsim.scenario_config import Scenario, load_scenario, run_scenario
+
+
+METRICS = (
+    "customer_demand_units", "customer_fulfilled_units", "customer_fill_rate_pct",
+    "customer_unfulfilled_units", "native_lost_sales_units",
+    "native_disruption_lost_sales_units", "native_backorder_units",
+    "native_transportation_cost", "native_revenue", "native_total_cost", "native_profit",
+)
+
+# Upper-rounded 97.5% Student t quantiles. For unlisted degrees of freedom,
+# use the largest tabulated df <= actual df (slightly conservative).
+# This keeps the runner dependency-free; values checked against scipy.stats.t.
+T95 = dict(enumerate((
+    12.706205, 4.302653, 3.182447, 2.776446, 2.570582, 2.446912,
+    2.364625, 2.306005, 2.262158, 2.228139, 2.200986, 2.178813,
+    2.160369, 2.144787, 2.131450, 2.119906, 2.109816, 2.100923,
+    2.093025, 2.085964, 2.079614, 2.073874, 2.068658, 2.063899,
+    2.059539, 2.055530, 2.051831, 2.048408, 2.045230, 2.042273,
+), 1))
+T95.update({40: 2.021076, 50: 2.008560, 60: 2.000298, 80: 1.990064,
+            100: 1.983972, 120: 1.979931, 200: 1.971897, 500: 1.964720,
+            1000: 1.962340, 10000: 1.960202})
+SUMMARY_FIELDS = ("n", "mean", "stddev", "min", "max", "ci95_low", "ci95_high", "critical_df")
+
+
+@dataclass(frozen=True)
+class Experiment:
+    definition: dict
+    seeds: tuple
+    cases: tuple  # (relative scenario path, loaded Scenario)
+
+
+@dataclass(frozen=True)
+class ExperimentResult:
+    runs: list
+    summary: list
+    pairs: list
+    paired_summary: list
+    manifest: dict
+
+
+def _seeds(definition):
+    if "seeds" in definition:
+        if "replications" in definition or "seed_start" in definition:
+            raise ConfigError("Specify either seeds or replications/seed_start, not both")
+        seeds = definition["seeds"]
+        if not isinstance(seeds, list) or not seeds:
+            raise ConfigError("seeds: expected nonempty list")
+        for seed in seeds:
+            validate_seed(seed, "experiment.seeds")
+        if len(set(seeds)) != len(seeds):
+            raise ConfigError("experiment.seeds: duplicate seed")
+        return tuple(seeds)
+    count = definition.get("replications")
+    if type(count) is not int or count <= 0:
+        raise ConfigError("replications: expected positive integer (or specify seeds)")
+    start = definition.get("seed_start", 0)
+    validate_seed(start, "experiment.seed_start")
+    return tuple(range(start, start + count))
+
+
+def _demand_definition(scenario):
+    # Location/label may change; compare the exogenous model of each stable ID.
+    return {d["id"]: (d["order_interval"], d["order_quantity"])
+            for d in scenario.network["demands"]}
+
+
+def _validate_cases(definition, cases):
+    names = [scenario.definition["name"] for _, scenario in cases]
+    if len(names) != len(set(names)):
+        raise ConfigError("Experiment scenario names must be unique")
+    if definition["baseline"] not in names:
+        raise ConfigError("Experiment baseline must name a listed scenario")
+    reference = cases[0][1]
+    for _, scenario in cases[1:]:
+        if scenario.definition["simulation"]["duration"] != reference.definition["simulation"]["duration"]:
+            raise ConfigError("Paired experiment requires identical simulation durations")
+        if _demand_definition(scenario) != _demand_definition(reference):
+            raise ConfigError("Paired experiment requires identical demand IDs and models")
+
+
+def load_experiment(path):
+    """Read a versioned experiment and all scenarios before running anything."""
+    path = Path(path)
+    try:
+        with path.open(encoding="utf-8") as stream:
+            definition = yaml.load(stream, Loader=UniqueLoader)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+    fields(definition, ("schema_version", "name", "baseline", "scenarios"),
+           "experiment", ("seeds", "replications", "seed_start"))
+    if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
+        raise ConfigError("Unsupported experiment schema_version; expected 1")
+    for key in ("name", "baseline"):
+        if not isinstance(definition[key], str) or not definition[key].strip():
+            raise ConfigError(f"experiment.{key}: expected nonempty string")
+    paths = definition["scenarios"]
+    if not isinstance(paths, list) or len(paths) < 2 or any(
+            not isinstance(p, str) or not p.strip() for p in paths):
+        raise ConfigError("experiment.scenarios: expected at least two scenario paths")
+    seeds = _seeds(definition)
+    cases = tuple((p, load_scenario(path.parent / p)) for p in paths)
+    _validate_cases(definition, cases)
+    return Experiment(definition, seeds, cases)
+
+
+def summarize(values):
+    """Per-replication mean, sample SD and two-sided nominal 95% t interval."""
+    values = [v for v in values if v is not None]
+    n = len(values)
+    result = dict.fromkeys(SUMMARY_FIELDS)
+    result["n"] = n
+    if not n:
+        return result
+    result.update(mean=statistics.mean(values), min=min(values), max=max(values))
+    if n < 2:
+        return result
+    sd = statistics.stdev(values)
+    df = max(key for key in T95 if key <= n - 1)
+    margin = T95[df] * sd / math.sqrt(n)
+    result.update(stddev=sd, ci95_low=result["mean"] - margin,
+                  ci95_high=result["mean"] + margin, critical_df=df)
+    return result
+
+
+def _sha(value):
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _metrics(result):
+    demand = result["demand_by_customers"][1]
+    fulfilled = result["fulfillment_received_by_customers"][1]
+    return dict(zip(METRICS, (
+        demand, fulfilled, 100 * fulfilled / demand if demand else None,
+        demand - fulfilled, result["lost_sales"][1], result["disruption_lost_sales"][1],
+        result["backorders"][1], result["transportation_cost"], result["revenue"],
+        result["total_cost"], result["profit"],
+    )))
+
+
+def _demand_fingerprint(result):
+    final = max(result["scenario_snapshots"].values(), key=lambda snap: snap["time"])
+    # Only placed demand, not policy-dependent fulfillment. Sample digests
+    # distinguish demand streams that have equal totals but different draws.
+    return _sha({
+        "placed": {key: data["demand_placed"] for key, data in final["demands"].items()},
+        "streams": final["random_streams"].get("demand", {}),
+    })
+
+
+def _version(package):
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return None
+
+
+def _git(root):
+    if not (root / ".git").exists():
+        return {"revision": None, "dirty": None}
+    try:
+        revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root,
+                                  check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root,
+                               check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+        return {"revision": revision, "dirty": bool(dirty)}
+    except (OSError, subprocess.SubprocessError):
+        return {"revision": None, "dirty": None}
+
+
+def _backend_source():
+    # A package version alone cannot identify an editable fork.
+    try:
+        raw = distribution("SupplyNetPy").read_text("direct_url.json")
+        direct = json.loads(raw) if raw else {}
+        editable = bool(direct.get("dir_info", {}).get("editable"))
+        location = urlparse(direct.get("url", ""))
+        provenance = _git(Path(unquote(location.path))) if editable and location.scheme == "file" else {
+            "revision": direct.get("vcs_info", {}).get("commit_id"), "dirty": None}
+        return {"editable": editable, **provenance}
+    except (PackageNotFoundError, OSError, ValueError):
+        return {"editable": None, "revision": None, "dirty": None}
+
+
+def _manifest(experiment):
+    inputs = {}
+    for path, scenario in experiment.cases:
+        inputs[scenario.definition["name"]] = {
+            "path": path, "scenario_sha256": _sha(scenario.definition),
+            "network_sha256": _sha(scenario.network),
+            "scenario": deepcopy(scenario.definition), "network": deepcopy(scenario.network),
+        }
+    return {
+        "experiment": deepcopy(experiment.definition),
+        "experiment_sha256": _sha(experiment.definition),
+        "effective_seeds": list(experiment.seeds),
+        "scenario_inputs": inputs,
+        "python": platform.python_version(),
+        "packages": {name: _version(name) for name in (
+            "supplychain-env", "SupplyNetPy", "simpy", "networkx", "PyYAML", "numpy", "matplotlib")},
+        "source": _git(Path(__file__).resolve().parents[2]),
+        "backend_source": _backend_source(),
+        "confidence_interval": "Nominal two-sided 95% Student t, conservative tabulated df; "
+                               "sample SD, independent replication or paired-difference units",
+        "difference_direction": "scenario minus baseline",
+        "fill_rate": "100 * customer units fulfilled / customer units demanded for each replication",
+        "demand_fingerprint": "SHA-256 of final per-demand placed counts and demand stream digests",
+        "native_metrics": "SupplyNetPy aggregates; internal transfers and different SKUs may be included",
+    }
+
+
+def run_experiment(experiment):
+    """Pair every scenario with every seed, verifying matched customer demand."""
+    _validate_cases(experiment.definition, experiment.cases)
+    baseline = experiment.definition["baseline"]
+    names = [scenario.definition["name"] for _, scenario in experiment.cases]
+    runs, pairs = [], []
+    for seed in experiment.seeds:
+        block = {}
+        for _, scenario in experiment.cases:
+            # Explicit per-replication seed overrides the source scenario seed.
+            case = deepcopy(scenario.definition)
+            case["simulation"]["seed"] = seed
+            result = run_scenario(Scenario(case, scenario.network))
+            name = case["name"]
+            row = {"scenario": name, "seed": seed, "demand_fingerprint": _demand_fingerprint(result),
+                   **_metrics(result)}
+            block[name] = row
+            runs.append(row)
+        control = block[baseline]
+        for name in names:
+            if name == baseline:
+                continue
+            row = block[name]
+            if row["demand_fingerprint"] != control["demand_fingerprint"]:
+                raise ConfigError(f"Unmatched customer demand at seed {seed}: {name} vs {baseline}")
+            paired = {"scenario": name, "baseline": baseline, "seed": seed}
+            for key in METRICS:
+                paired[key] = (row[key] - control[key]
+                               if row[key] is not None and control[key] is not None else None)
+            pairs.append(paired)
+    summary = [
+        {"scenario": name, "metric": key,
+         **summarize([row[key] for row in runs if row["scenario"] == name])}
+        for name in names for key in METRICS
+    ]
+    paired_summary = [
+        {"scenario": name, "baseline": baseline, "metric": key,
+         **summarize([row[key] for row in pairs if row["scenario"] == name])}
+        for name in names if name != baseline for key in METRICS
+    ]
+    return ExperimentResult(runs, summary, pairs, paired_summary, _manifest(experiment))
+
+
+def write_results(result, output_dir):
+    """Write a new result directory; never overwrite a previous experiment."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=False)
+    tables = {
+        "runs.csv": (result.runs, ("scenario", "seed", "demand_fingerprint", *METRICS)),
+        "summary.csv": (result.summary, ("scenario", "metric", *SUMMARY_FIELDS)),
+        "pairs.csv": (result.pairs, ("scenario", "baseline", "seed", *METRICS)),
+        "paired_summary.csv": (result.paired_summary,
+                               ("scenario", "baseline", "metric", *SUMMARY_FIELDS)),
+    }
+    for name, (rows, columns) in tables.items():
+        with (output_dir / name).open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(rows)
+    # Write manifest last, so its presence indicates the CSVs were exported.
+    (output_dir / "manifest.json").write_text(
+        json.dumps(result.manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return output_dir
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--output", required=True, type=Path,
+                        help="New results directory (must not already exist)")
+    args = parser.parse_args()
+    try:
+        if args.output.exists():
+            raise ConfigError(f"Output directory already exists: {args.output}")
+        result = run_experiment(load_experiment(args.path))
+        output = write_results(result, args.output)
+    except (ConfigError, OSError) as exc:
+        parser.error(str(exc))
+    print(json.dumps({"experiment": result.manifest["experiment"]["name"],
+                      "runs": len(result.runs), "pairs": len(result.pairs),
+                      "output": str(output)}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

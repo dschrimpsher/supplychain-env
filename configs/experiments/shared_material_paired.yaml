@@ -1,0 +1,8 @@
+schema_version: 1
+name: shared_material_paired
+baseline: stochastic_control
+replications: 30
+seed_start: 42
+scenarios:
+  - ../scenarios/stochastic_control.yaml
+  - ../scenarios/stochastic_shared_material_failure.yaml
