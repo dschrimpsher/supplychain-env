@@ -1,0 +1,1057 @@
+{
+  "experiment": {
+    "schema_version": 1,
+    "name": "governance_factorial",
+    "baseline": "factorial_a0_v0",
+    "replications": 30,
+    "seed_start": 42,
+    "require_matched_disruptions": true,
+    "resilience": {
+      "bin_width": 1,
+      "target_fill_pct": 95,
+      "recovery_bins": 2,
+      "service_deadline": 0
+    },
+    "scenarios": [
+      "../scenarios/factorial_a0_v0.yaml",
+      "../scenarios/factorial_a1_v0.yaml",
+      "../scenarios/factorial_a0_v1.yaml",
+      "../scenarios/factorial_a1_v1.yaml"
+    ]
+  },
+  "experiment_sha256": "3c78bbc1e0cea444ea5f12f1c1baff75ae073a9e06b07f7d113d950b7c249ed9",
+  "effective_seeds": [
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71
+  ],
+  "scenario_inputs": {
+    "factorial_a0_v0": {
+      "path": "../scenarios/factorial_a0_v0.yaml",
+      "scenario_sha256": "daba1a2f616ff1313ab0680185818ce5effcd8178a10b7d7aa0bf63862914020",
+      "network_sha256": "672bf8cc6ff29d42780f56741af0a136dd75ca8e726a2d9398038f4502a197ee",
+      "scenario": {
+        "schema_version": 1,
+        "name": "factorial_a0_v0",
+        "network": "../governance_factorial_network.yaml",
+        "simulation": {
+          "duration": 44,
+          "seed": 42
+        },
+        "checkpoints": {
+          "before": 12,
+          "request": 13,
+          "after_request": 14,
+          "during": 32,
+          "final": 44
+        },
+        "disruptions": [
+          {
+            "target_type": "node",
+            "target": "A1",
+            "start": 12,
+            "duration": 20
+          }
+        ],
+        "sourcing": {
+          "relationships": {
+            "LA2": "unqualified"
+          },
+          "authorities": {
+            "procurement": {
+              "LA2": [
+                "qualify",
+                "activate",
+                "deactivate",
+                "disqualify"
+              ]
+            },
+            "local_planner": {}
+          },
+          "actions": [
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "qualify"
+            },
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "activate"
+            }
+          ]
+        },
+        "visibility": {
+          "actors": {
+            "local_planner": {
+              "nodes": {
+                "F1": [
+                  "inventory",
+                  "status"
+                ]
+              },
+              "governance_links": [
+                "LA2"
+              ],
+              "customer_service": false
+            }
+          }
+        }
+      },
+      "network": {
+        "schema_version": 1,
+        "simulation": {
+          "duration": 20
+        },
+        "materials": [
+          {
+            "id": "A",
+            "name": "Material A",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 2
+          },
+          {
+            "id": "B",
+            "name": "Material B",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 3
+          }
+        ],
+        "products": [
+          {
+            "id": "P1",
+            "name": "Finished product",
+            "manufacturing_cost": 5,
+            "manufacturing_time": 1,
+            "batch_size": 10,
+            "bill_of_materials": {
+              "A": 2,
+              "B": 1
+            },
+            "sell_price": 20
+          }
+        ],
+        "nodes": [
+          {
+            "id": "A1",
+            "name": "A1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "A2",
+            "name": "A2",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "B1",
+            "name": "B1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "B"
+          },
+          {
+            "id": "F1",
+            "name": "Factory",
+            "node_type": "factory",
+            "capacity": 60,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.02,
+            "replenishment": {
+              "type": "ss",
+              "s": 40,
+              "S": 60
+            },
+            "product": "P1",
+            "product_sell_price": 20
+          },
+          {
+            "id": "R1",
+            "name": "Retailer",
+            "node_type": "retailer",
+            "capacity": 40,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.2,
+            "replenishment": {
+              "type": "ss",
+              "s": 20,
+              "S": 40
+            },
+            "product_buy_price": 20,
+            "product_sell_price": 30
+          }
+        ],
+        "links": [
+          {
+            "id": "LA1",
+            "source": "A1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 4
+          },
+          {
+            "id": "LA2",
+            "source": "A2",
+            "sink": "F1",
+            "cost": 15,
+            "lead_time": 1
+          },
+          {
+            "id": "LB1",
+            "source": "B1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 2
+          },
+          {
+            "id": "LFR",
+            "source": "F1",
+            "sink": "R1",
+            "cost": 5,
+            "lead_time": 2
+          }
+        ],
+        "demands": [
+          {
+            "id": "D1",
+            "name": "Customers",
+            "demand_node": "R1",
+            "order_interval": 1,
+            "order_quantity": {
+              "distribution": "discrete_uniform",
+              "low": 4,
+              "high": 6
+            }
+          }
+        ]
+      }
+    },
+    "factorial_a1_v0": {
+      "path": "../scenarios/factorial_a1_v0.yaml",
+      "scenario_sha256": "16e0f640b9cb6e936c89e3a3e382129304cd8b615eac4c394e27946e19c84793",
+      "network_sha256": "672bf8cc6ff29d42780f56741af0a136dd75ca8e726a2d9398038f4502a197ee",
+      "scenario": {
+        "schema_version": 1,
+        "name": "factorial_a1_v0",
+        "network": "../governance_factorial_network.yaml",
+        "simulation": {
+          "duration": 44,
+          "seed": 42
+        },
+        "checkpoints": {
+          "before": 12,
+          "request": 13,
+          "after_request": 14,
+          "during": 32,
+          "final": 44
+        },
+        "disruptions": [
+          {
+            "target_type": "node",
+            "target": "A1",
+            "start": 12,
+            "duration": 20
+          }
+        ],
+        "sourcing": {
+          "relationships": {
+            "LA2": "unqualified"
+          },
+          "authorities": {
+            "procurement": {
+              "LA2": [
+                "qualify",
+                "activate",
+                "deactivate",
+                "disqualify"
+              ]
+            },
+            "local_planner": {
+              "LA2": [
+                "qualify",
+                "activate"
+              ]
+            }
+          },
+          "actions": [
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "qualify"
+            },
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "activate"
+            }
+          ]
+        },
+        "visibility": {
+          "actors": {
+            "local_planner": {
+              "nodes": {
+                "F1": [
+                  "inventory",
+                  "status"
+                ]
+              },
+              "governance_links": [
+                "LA2"
+              ],
+              "customer_service": false
+            }
+          }
+        }
+      },
+      "network": {
+        "schema_version": 1,
+        "simulation": {
+          "duration": 20
+        },
+        "materials": [
+          {
+            "id": "A",
+            "name": "Material A",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 2
+          },
+          {
+            "id": "B",
+            "name": "Material B",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 3
+          }
+        ],
+        "products": [
+          {
+            "id": "P1",
+            "name": "Finished product",
+            "manufacturing_cost": 5,
+            "manufacturing_time": 1,
+            "batch_size": 10,
+            "bill_of_materials": {
+              "A": 2,
+              "B": 1
+            },
+            "sell_price": 20
+          }
+        ],
+        "nodes": [
+          {
+            "id": "A1",
+            "name": "A1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "A2",
+            "name": "A2",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "B1",
+            "name": "B1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "B"
+          },
+          {
+            "id": "F1",
+            "name": "Factory",
+            "node_type": "factory",
+            "capacity": 60,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.02,
+            "replenishment": {
+              "type": "ss",
+              "s": 40,
+              "S": 60
+            },
+            "product": "P1",
+            "product_sell_price": 20
+          },
+          {
+            "id": "R1",
+            "name": "Retailer",
+            "node_type": "retailer",
+            "capacity": 40,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.2,
+            "replenishment": {
+              "type": "ss",
+              "s": 20,
+              "S": 40
+            },
+            "product_buy_price": 20,
+            "product_sell_price": 30
+          }
+        ],
+        "links": [
+          {
+            "id": "LA1",
+            "source": "A1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 4
+          },
+          {
+            "id": "LA2",
+            "source": "A2",
+            "sink": "F1",
+            "cost": 15,
+            "lead_time": 1
+          },
+          {
+            "id": "LB1",
+            "source": "B1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 2
+          },
+          {
+            "id": "LFR",
+            "source": "F1",
+            "sink": "R1",
+            "cost": 5,
+            "lead_time": 2
+          }
+        ],
+        "demands": [
+          {
+            "id": "D1",
+            "name": "Customers",
+            "demand_node": "R1",
+            "order_interval": 1,
+            "order_quantity": {
+              "distribution": "discrete_uniform",
+              "low": 4,
+              "high": 6
+            }
+          }
+        ]
+      }
+    },
+    "factorial_a0_v1": {
+      "path": "../scenarios/factorial_a0_v1.yaml",
+      "scenario_sha256": "8ce013a22aae99747d22c38e148fe7e2935d6289c0658334b495f5553f34a4b4",
+      "network_sha256": "672bf8cc6ff29d42780f56741af0a136dd75ca8e726a2d9398038f4502a197ee",
+      "scenario": {
+        "schema_version": 1,
+        "name": "factorial_a0_v1",
+        "network": "../governance_factorial_network.yaml",
+        "simulation": {
+          "duration": 44,
+          "seed": 42
+        },
+        "checkpoints": {
+          "before": 12,
+          "request": 13,
+          "after_request": 14,
+          "during": 32,
+          "final": 44
+        },
+        "disruptions": [
+          {
+            "target_type": "node",
+            "target": "A1",
+            "start": 12,
+            "duration": 20
+          }
+        ],
+        "sourcing": {
+          "relationships": {
+            "LA2": "unqualified"
+          },
+          "authorities": {
+            "procurement": {
+              "LA2": [
+                "qualify",
+                "activate",
+                "deactivate",
+                "disqualify"
+              ]
+            },
+            "local_planner": {}
+          },
+          "actions": [
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "qualify"
+            },
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "activate"
+            }
+          ]
+        },
+        "visibility": {
+          "actors": {
+            "local_planner": {
+              "nodes": {
+                "F1": [
+                  "inventory",
+                  "status"
+                ],
+                "A1": [
+                  "status"
+                ]
+              },
+              "governance_links": [
+                "LA2"
+              ],
+              "customer_service": false
+            }
+          }
+        }
+      },
+      "network": {
+        "schema_version": 1,
+        "simulation": {
+          "duration": 20
+        },
+        "materials": [
+          {
+            "id": "A",
+            "name": "Material A",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 2
+          },
+          {
+            "id": "B",
+            "name": "Material B",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 3
+          }
+        ],
+        "products": [
+          {
+            "id": "P1",
+            "name": "Finished product",
+            "manufacturing_cost": 5,
+            "manufacturing_time": 1,
+            "batch_size": 10,
+            "bill_of_materials": {
+              "A": 2,
+              "B": 1
+            },
+            "sell_price": 20
+          }
+        ],
+        "nodes": [
+          {
+            "id": "A1",
+            "name": "A1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "A2",
+            "name": "A2",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "B1",
+            "name": "B1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "B"
+          },
+          {
+            "id": "F1",
+            "name": "Factory",
+            "node_type": "factory",
+            "capacity": 60,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.02,
+            "replenishment": {
+              "type": "ss",
+              "s": 40,
+              "S": 60
+            },
+            "product": "P1",
+            "product_sell_price": 20
+          },
+          {
+            "id": "R1",
+            "name": "Retailer",
+            "node_type": "retailer",
+            "capacity": 40,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.2,
+            "replenishment": {
+              "type": "ss",
+              "s": 20,
+              "S": 40
+            },
+            "product_buy_price": 20,
+            "product_sell_price": 30
+          }
+        ],
+        "links": [
+          {
+            "id": "LA1",
+            "source": "A1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 4
+          },
+          {
+            "id": "LA2",
+            "source": "A2",
+            "sink": "F1",
+            "cost": 15,
+            "lead_time": 1
+          },
+          {
+            "id": "LB1",
+            "source": "B1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 2
+          },
+          {
+            "id": "LFR",
+            "source": "F1",
+            "sink": "R1",
+            "cost": 5,
+            "lead_time": 2
+          }
+        ],
+        "demands": [
+          {
+            "id": "D1",
+            "name": "Customers",
+            "demand_node": "R1",
+            "order_interval": 1,
+            "order_quantity": {
+              "distribution": "discrete_uniform",
+              "low": 4,
+              "high": 6
+            }
+          }
+        ]
+      }
+    },
+    "factorial_a1_v1": {
+      "path": "../scenarios/factorial_a1_v1.yaml",
+      "scenario_sha256": "e64f269d87d4328161706c20b6611ec4f6e2db8dea2b9883331a9c97379ef866",
+      "network_sha256": "672bf8cc6ff29d42780f56741af0a136dd75ca8e726a2d9398038f4502a197ee",
+      "scenario": {
+        "schema_version": 1,
+        "name": "factorial_a1_v1",
+        "network": "../governance_factorial_network.yaml",
+        "simulation": {
+          "duration": 44,
+          "seed": 42
+        },
+        "checkpoints": {
+          "before": 12,
+          "request": 13,
+          "after_request": 14,
+          "during": 32,
+          "final": 44
+        },
+        "disruptions": [
+          {
+            "target_type": "node",
+            "target": "A1",
+            "start": 12,
+            "duration": 20
+          }
+        ],
+        "sourcing": {
+          "relationships": {
+            "LA2": "unqualified"
+          },
+          "authorities": {
+            "procurement": {
+              "LA2": [
+                "qualify",
+                "activate",
+                "deactivate",
+                "disqualify"
+              ]
+            },
+            "local_planner": {
+              "LA2": [
+                "qualify",
+                "activate"
+              ]
+            }
+          },
+          "actions": [
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "qualify"
+            },
+            {
+              "at": 28,
+              "actor": "procurement",
+              "link": "LA2",
+              "action": "activate"
+            }
+          ]
+        },
+        "visibility": {
+          "actors": {
+            "local_planner": {
+              "nodes": {
+                "F1": [
+                  "inventory",
+                  "status"
+                ],
+                "A1": [
+                  "status"
+                ]
+              },
+              "governance_links": [
+                "LA2"
+              ],
+              "customer_service": false
+            }
+          }
+        }
+      },
+      "network": {
+        "schema_version": 1,
+        "simulation": {
+          "duration": 20
+        },
+        "materials": [
+          {
+            "id": "A",
+            "name": "Material A",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 2
+          },
+          {
+            "id": "B",
+            "name": "Material B",
+            "extraction_quantity": 100,
+            "extraction_time": 1,
+            "mining_cost": 1,
+            "cost": 3
+          }
+        ],
+        "products": [
+          {
+            "id": "P1",
+            "name": "Finished product",
+            "manufacturing_cost": 5,
+            "manufacturing_time": 1,
+            "batch_size": 10,
+            "bill_of_materials": {
+              "A": 2,
+              "B": 1
+            },
+            "sell_price": 20
+          }
+        ],
+        "nodes": [
+          {
+            "id": "A1",
+            "name": "A1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "A2",
+            "name": "A2",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "A"
+          },
+          {
+            "id": "B1",
+            "name": "B1",
+            "node_type": "supplier",
+            "capacity": 1000,
+            "initial_level": 1000,
+            "inventory_holding_cost": 0.01,
+            "raw_material": "B"
+          },
+          {
+            "id": "F1",
+            "name": "Factory",
+            "node_type": "factory",
+            "capacity": 60,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.02,
+            "replenishment": {
+              "type": "ss",
+              "s": 40,
+              "S": 60
+            },
+            "product": "P1",
+            "product_sell_price": 20
+          },
+          {
+            "id": "R1",
+            "name": "Retailer",
+            "node_type": "retailer",
+            "capacity": 40,
+            "initial_level": 40,
+            "inventory_holding_cost": 0.2,
+            "replenishment": {
+              "type": "ss",
+              "s": 20,
+              "S": 40
+            },
+            "product_buy_price": 20,
+            "product_sell_price": 30
+          }
+        ],
+        "links": [
+          {
+            "id": "LA1",
+            "source": "A1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 4
+          },
+          {
+            "id": "LA2",
+            "source": "A2",
+            "sink": "F1",
+            "cost": 15,
+            "lead_time": 1
+          },
+          {
+            "id": "LB1",
+            "source": "B1",
+            "sink": "F1",
+            "cost": 5,
+            "lead_time": 2
+          },
+          {
+            "id": "LFR",
+            "source": "F1",
+            "sink": "R1",
+            "cost": 5,
+            "lead_time": 2
+          }
+        ],
+        "demands": [
+          {
+            "id": "D1",
+            "name": "Customers",
+            "demand_node": "R1",
+            "order_interval": 1,
+            "order_quantity": {
+              "distribution": "discrete_uniform",
+              "low": 4,
+              "high": 6
+            }
+          }
+        ]
+      }
+    }
+  },
+  "python": "3.12.16",
+  "packages": {
+    "supplychain-env": null,
+    "SupplyNetPy": "0.5.1",
+    "simpy": "4.1.2",
+    "networkx": "3.7",
+    "PyYAML": "6.0.5",
+    "numpy": "2.3.5",
+    "matplotlib": "3.11.2"
+  },
+  "source": {
+    "revision": null,
+    "dirty": null
+  },
+  "backend_source": {
+    "editable": false,
+    "revision": null,
+    "dirty": null
+  },
+  "confidence_interval": "Nominal two-sided 95% Student t, conservative tabulated df; sample SD, independent replication or paired-difference units; Wilson score for per-scenario recovery confirmation proportion",
+  "difference_direction": "scenario minus baseline",
+  "fill_rate": "100 * customer units delivered by horizon / offered customer units (including rejected)",
+  "demand_fingerprint": "SHA-256 of per-demand offered arrival digests and demand stream digests",
+  "disruption_fingerprint": "SHA-256 of canonical effective outage windows",
+  "require_matched_disruptions": true,
+  "resilience": {
+    "bin_width": 1,
+    "target_fill_pct": 95,
+    "recovery_bins": 2,
+    "service_deadline": 0
+  },
+  "resilience_recovery": "Confirmation delay from final scheduled outage end; blank if not confirmed; conditional summaries only",
+  "resilience_transport": "Order-time link charges and customer delivery dispatch charges; not consolidated financial cost",
+  "native_metrics": "SupplyNetPy aggregates; internal transfers and different SKUs may be included",
+  "execution": {
+    "mode": "external",
+    "actor": "local_planner",
+    "policy_id": "observe-a1-outage-once-v1",
+    "decision_interval": 1,
+    "run_scripted_actions": true
+  },
+  "factorial": {
+    "cells": [
+      {
+        "authority": 0,
+        "visibility": 0,
+        "scenario": "factorial_a0_v0"
+      },
+      {
+        "authority": 1,
+        "visibility": 0,
+        "scenario": "factorial_a1_v0"
+      },
+      {
+        "authority": 0,
+        "visibility": 1,
+        "scenario": "factorial_a0_v1"
+      },
+      {
+        "authority": 1,
+        "visibility": 1,
+        "scenario": "factorial_a1_v1"
+      }
+    ],
+    "contrast_cell_order": [
+      "factorial_a0_v0",
+      "factorial_a1_v0",
+      "factorial_a0_v1",
+      "factorial_a1_v1"
+    ],
+    "contrast_weights": {
+      "authority_when_hidden": [
+        -1,
+        1,
+        0,
+        0
+      ],
+      "authority_when_visible": [
+        0,
+        0,
+        -1,
+        1
+      ],
+      "visibility_when_restricted": [
+        -1,
+        0,
+        1,
+        0
+      ],
+      "visibility_when_authorized": [
+        0,
+        -1,
+        0,
+        1
+      ],
+      "authority_main": [
+        -0.5,
+        0.5,
+        -0.5,
+        0.5
+      ],
+      "visibility_main": [
+        -0.5,
+        -0.5,
+        0.5,
+        0.5
+      ],
+      "interaction": [
+        1,
+        -1,
+        -1,
+        1
+      ]
+    },
+    "metrics": [
+      "customer_fill_rate_pct",
+      "customer_unfulfilled_units",
+      "resilience_deficit_pp_time",
+      "resilience_transport_order_cost"
+    ],
+    "replication_unit": "one matched four-arm seed block",
+    "intervals": "nominal paired Student t intervals; not multiplicity adjusted",
+    "policy": "one qualification/activation attempt on first observed A1 disruption; common scripted procurement fallback"
+  }
+}

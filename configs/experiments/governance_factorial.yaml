@@ -1,0 +1,16 @@
+schema_version: 1
+name: governance_factorial
+baseline: factorial_a0_v0
+replications: 30
+seed_start: 42
+require_matched_disruptions: true
+resilience:
+  bin_width: 1
+  target_fill_pct: 95
+  recovery_bins: 2
+  service_deadline: 0
+scenarios:
+  - ../scenarios/factorial_a0_v0.yaml
+  - ../scenarios/factorial_a1_v0.yaml
+  - ../scenarios/factorial_a0_v1.yaml
+  - ../scenarios/factorial_a1_v1.yaml

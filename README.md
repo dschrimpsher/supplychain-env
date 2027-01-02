@@ -483,6 +483,27 @@ In scoped mode the `available_actions` mask is **authorization only**: sourcing 
 
 Visibility is a trusted simulation information model, not authentication or a formal noninterference guarantee. Public static topology/initial parameters, own action feedback, explicitly exposed counters, request IDs, and aggregate data (if granted) can permit inference about other nodes. This version does not model partial static topology, delays, observation noise, stale information, or a shared simultaneous multi-agent environment. Policies only receive the projected description/observation, not native objects. Independent tests exercise empty-scope outage indistinguishability, field validation, facility alias redaction, own governance history, aggregate opt-in, immutable copies, evaluator completeness and replay.
 
+### Matched 2×2 authority × visibility pilot
+
+```bash
+python -m scsim.experiments.governance_factorial configs/experiments/governance_factorial.yaml --output results/governance_factorial
+```
+
+Four arms cross the local planner's permission to qualify/activate reserve LA2 (absent/present) with visibility of the primary supplier A1's current status (hidden/visible). All four share the same five-site network, native order policies, fixed A1 outage days 12–32, demand model (one order/day, quantity discrete uniform 4–6), administrative reserve initial state, local F1 inventory/status visibility, and scripted procurement fallback on day 28. A validator rejects contrasts that change any other scenario/network input. The **same** externally stepped rule is used in each cell: attempt qualification and activation once when the first observed A1 status is inactive; no local inventory fallback, policy training, or advance knowledge. Hidden status is absence of signal, not a reported healthy supplier. The local policy can attempt unauthorized actions, which are denied and audited.
+
+Thirty matched seed blocks (42–71, four runs per seed, 120 runs) use independent demand streams and identical outage/demand fingerprints within each block. Daily decision boundaries observe the day-12 disruption at day 13, before acting. Means across seed blocks (published SupplyNetPy 0.5.1):
+
+| Local authority | Upstream status | Fill rate | Unfulfilled units | Transport charges |
+|---|---|---:|---:|---:|
+| No | Hidden | 83.75% | 35.53 | 121.00 |
+| Yes | Hidden | 83.75% | 35.53 | 121.00 |
+| No | Visible | 83.75% | 35.53 | 121.00 |
+| Yes | Visible | 100.00% | 0.00 | 202.67 |
+
+For each seed, interaction = both − authority only − visibility only + neither. Compute condition-specific effects, equally weighted main effects and interaction from the four **paired** observations; aggregate contrasts over seed blocks using the existing nominal two-sided t intervals (not adjusted for multiple metrics/comparisons). Do not treat 120 runs as independent. Fill-rate interaction +16.2543 percentage points (nominal 95% CI 14.9193–17.5892); unfulfilled interaction −35.5333 units (−38.5008 to −32.5659); observed transport charge interaction +81.6667 (77.6734–85.6600). The rule submits two denied requests per visible/restricted run and two accepted requests per visible/authorized run, and no requests when hidden. This is a **mechanism/experimental pipeline check**: the simple rule deliberately depends on the signal and direct authority, so complementarity is expected. It is not evidence that all realistic policies require both factors, or that superior governance is universally optimal. It is not empirically calibrated; outage timing, topology, baseline and policy are fixed; stochastic demand quantity is the only randomized input. Recovery may be censored; primary factorial contrasts do not use recovery time.
+
+The CLI writes ordinary experiment exports plus `factorial_contrasts.csv` and `factorial_summary.csv`. [Retained evidence](docs/experiments/2027-01-02_governance_factorial/): all 120 run rows, cell summary, all seed-level contrasts, factorial summary, manifest and seed-42 four-arm sourcing and episode records. Full detailed output (including all episodes) is reproducible by running the command; only the first seed's detailed audit/replay is checked into the repository.
+
 ## Independent resilience measurement
 
 Scenario runs now attach a passive observer to native customer arrival and completed-delivery callbacks and native transport order/dispatch callbacks before advancing the environment. It does not draw randomness, change procurement, or introduce simulation events. It reconciles observed admitted arrivals and deliveries with per-demand native counters, and observed transport orders/charges with native counters. SupplyNetPy itself is unmodified. The adapter is pinned to 0.5.1 and depends on its delivery and order-recording callbacks.

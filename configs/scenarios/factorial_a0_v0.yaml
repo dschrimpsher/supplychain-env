@@ -1,0 +1,47 @@
+schema_version: 1
+name: factorial_a0_v0
+network: ../governance_factorial_network.yaml
+simulation:
+  duration: 44
+  seed: 42
+checkpoints:
+  before: 12
+  request: 13
+  after_request: 14
+  during: 32
+  final: 44
+disruptions:
+- target_type: node
+  target: A1
+  start: 12
+  duration: 20
+sourcing:
+  relationships:
+    LA2: unqualified
+  authorities:
+    procurement:
+      LA2:
+      - qualify
+      - activate
+      - deactivate
+      - disqualify
+    local_planner: {}
+  actions:
+  - at: 28
+    actor: procurement
+    link: LA2
+    action: qualify
+  - at: 28
+    actor: procurement
+    link: LA2
+    action: activate
+visibility:
+  actors:
+    local_planner:
+      nodes:
+        F1:
+        - inventory
+        - status
+      governance_links:
+      - LA2
+      customer_service: false

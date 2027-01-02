@@ -5,7 +5,7 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2027-01-02
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 269 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds (2027-01-02); subsequent 51 new tests await workstation rerun.
+- Expanded suite: 280 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds (2027-01-02); subsequent 62 new tests await workstation rerun.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
 - YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Initial connected-network benchmarks through 1,000 sites complete. Next: improved action granularity/observability, empirical calibration, stochastic production and accounting.
@@ -426,6 +426,16 @@ Opt-in `visibility.actors` maps actor to node/link/demand field allowlists, admi
 
 269 independent tests passed (14 additions). Verified hidden upstream outage indistinguishability in empty-scope no-op observations and action masks, explicit grants, validation, facility alias and audit filtering, aggregate opt-in, replay and evaluator completeness. No modification to native backend or dependency. Workstation rerun pending. Next: matched factorial pilot crossing visibility with sourcing authority, holding policy and physical configuration fixed; empirical data validation separate.
 
+### Matched factorial pilot (2027-01-02)
+
+Implemented four cells crossing local qualification/activation permission (A0/A1) with upstream status visibility (V0/V1), same simple signal-triggered external policy, common scripted central fallback day 28, identical native replenishment, five-node topology, initially unqualified LA2, A1 outage day 12–32. Quantities drawn discrete uniform 4–6 per day, otherwise deterministic. 30 matched four-arm seed blocks 42–71 (120 runs); all demand/disruption fingerprints matched. Daily policy attempts once when A1 status becomes inactive and visible (day 13); no local fallback, no policy learning. The validator removes only name and the two intended factors before comparison. Native status spelling verified as inactive; an initial development run using a wrong signal label was discarded and the corrected full experiment rerun before recording evidence.
+
+Means: A0V0/A1V0/A0V1 all 83.7457% fill, 35.5333 unmet units, 121 transport charges; A1V1 100% fill, zero unmet, 202.6667 transport charges. Two denied requests in A0V1; two accepted in A1V1; no attempts in V0. Within-seed interaction (A1V1 − A1V0 − A0V1 + A0V0): +16.2543 pp fill (nominal 95% CI 14.9193–17.5892), −35.5333 units unmet (−38.5008 to −32.5659), −658.6667 pp-days deficit (−712.9335 to −604.3998), +81.6667 transport charges (77.6734–85.6600). Conditional effects and equally weighted main effects also exported; use independent seed-block contrasts, nominal t intervals not multiple-comparison adjusted. Do not interpret as empirical or novel scientific finding: this policy mechanically requires signal and authorization, deliberately a mechanism test; alternative policies may infer hidden failures from other data. Single topology, fixed outage and limited random demand; no generalized optimality inference.
+
+[Evidence](docs/experiments/2027-01-02_governance_factorial/): all run rows/cell summaries, contrasts/summary, manifest and seed-42 four-arm episode/audit sample. Full detailed 120-episode export produced locally and reproducible via CLI, not all committed to avoid repository bloat. Materialized source based on `a5bc4db6a38bafa7d1faedd088f314059abcca99` plus new code/config, no Git metadata (manifest revision null). Python 3.12.16, published SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, NumPy 2.3.5, Matplotlib 3.11.2. 280 tests passed independently (11 additions for policy, matching, contrast arithmetic, validation, export and replay), workstation rerun pending.
+
+Decision gate: before expanding to paper experiments, confirm Ann's exact structural conditions and theoretical constructs, intended outcomes, comparator policies, empirical calibration dataset and domain, and target topology/time scale. Further factors (approval delays, delegation, information latency, qualification) can then be selected a priori, with independent seed blocks, sensitivity analysis and out-of-sample evaluation. No real-data interpretation or assumed causal theory added.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -526,5 +536,7 @@ These are observations or open engineering questions, not established defects un
 | 2027-01-02 | Added bounded emergency delegation/revocation, expiry and scoped audit; matched three governance arms, 255 tests passed independently. |
 
 | 2027-01-02 | Added opt-in actor-specific live information grants, scoped masks/audits and evaluator-only full metrics; 269 tests passed independently. |
+
+| 2027-01-02 | Added matched 2×2 authority × visibility factorial pilot, validated 120 runs/30 seed blocks and 280 tests; documented nominal per-block contrasts and retained evidence. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
