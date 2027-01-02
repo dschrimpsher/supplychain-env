@@ -1,0 +1,15 @@
+schema_version: 1
+name: governance_authority_comparison
+baseline: sourcing_centralized
+# Deterministic characterization; additional seeds would not create uncertainty.
+seeds: [42]
+require_matched_disruptions: true
+resilience:
+  bin_width: 1
+  target_fill_pct: 95
+  recovery_bins: 2
+  service_deadline: 0
+scenarios:
+  - ../scenarios/sourcing_centralized.yaml
+  - ../scenarios/sourcing_restricted.yaml
+  - ../scenarios/sourcing_delegated.yaml

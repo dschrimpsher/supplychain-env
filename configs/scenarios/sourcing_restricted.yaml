@@ -1,0 +1,17 @@
+schema_version: 1
+name: sourcing_restricted
+network: ../alternative_sourcing.yaml
+simulation: {duration: 44, seed: 42}
+checkpoints: {before: 12, request: 13, after_request: 14, during: 32, final: 44}
+disruptions:
+  - {target_type: node, target: A1, start: 12, duration: 20}
+sourcing:
+  relationships: {LA2: unqualified}
+  authorities:
+    procurement: {LA2: [qualify, activate, deactivate, disqualify]}
+    local_planner: {LA2: [activate]}
+  actions:
+    - {at: 13, actor: local_planner, link: LA2, action: qualify}
+    - {at: 13, actor: local_planner, link: LA2, action: activate}
+    - {at: 28, actor: procurement, link: LA2, action: qualify}
+    - {at: 28, actor: procurement, link: LA2, action: activate}

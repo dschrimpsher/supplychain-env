@@ -2,10 +2,10 @@
 
 Living engineering record for reproducing the testbed, explaining design choices, and tracking validation evidence. This document records what was actually implemented and observed, separately from proposed work. It is not a claim of scientific validation of the complete environment.
 
-## Status — 2026-12-31
+## Status — 2027-01-02
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 218 tests passed independently against published SupplyNetPy 0.5.1; full workstation lock/fork rerun pending.
+- Expanded suite: 221 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds before this extension (2027-01-02); new three-test rerun pending.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
 - YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Initial connected-network benchmarks through 1,000 sites complete. Next: improved action granularity/observability, empirical calibration, stochastic production and accounting.
@@ -387,6 +387,23 @@ python -m scsim.benchmark --sites 50 200 1000 --repeats 3 --output results/scali
 
 1,000-site min–max wall times: control 7.908–10.273 s; outage 9.559–11.107 s. Same-seed service results repeated exactly within each case. Scaling is a first characterization of this configuration/event volume, not an established capacity limit or engineering SLA. Do not compare different size fill rates as a scientific treatment; topology and load mix differ. Separate 1,000-site control tracing run: 43.67 MiB peak traced Python allocations, 41.55 s traced wall time (not comparable to untraced timings). Excludes pre-generated config and native/process RSS. Raw evidence: [timings](docs/benchmarks/2026-12-31_scaling.csv), [timing manifest](docs/benchmarks/2026-12-31_scaling_manifest.json), [memory](docs/benchmarks/2026-12-31_memory.csv), [memory manifest](docs/benchmarks/2026-12-31_memory_manifest.json). These contain synthetic inputs only. Full independent suite: 218 passing tests, including 10 additions for exact connected sizes, validation, matching, export and heap profile. Broader density/event/horizon sweeps and laptop rerun pending.
 
+### Three-arm authority characterization (2027-01-02)
+
+Added `configs/scenarios/sourcing_restricted.yaml` and `configs/experiments/governance_authority_comparison.yaml` without changing the previous two-arm fixtures or simulator. All arms have the same five-site network, unqualified reserve LA2, 44-day horizon, 220 offered units, A1 outage days 12–32, local requests day 13 and procurement requests day 28. Only the local planner's permissions vary (none, activation only, qualification plus activation). The fixed scripts isolate authority rather than policy learning; a central fallback is scheduled, not an approval workflow.
+
+| Result | Centralized | Restricted | Delegated |
+|---|---:|---:|---:|
+| First accepted activation day | 28 | 28 | 13 |
+| Fulfillment | 210/220 | 210/220 | 220/220 |
+| Unfulfilled units | 10 | 10 | 0 |
+| Time below 95% service target (days) | 2 | 2 | 0 |
+| Post-outage recovery confirmation delay (days) | 4 | 4 | 2 |
+| Observed transport charges | 150 | 150 | 225 |
+
+Matched demand and outage fingerprints. All arms have two accepted/two denied actions overall; actor, time and reason show why this aggregate is misleading. Local restricted qualification is unauthorized and activation invalid because qualification is absent; delegated approval succeeds and later duplicate central attempts fail. Daily service cohorts, zero deadline, two consecutive qualifying bins; no claim of superior overall cost, no stochastic inference, and no empirical calibration. A separate regression test changes the initial reserve to qualified in the restricted arm; activation then succeeds on day 13 and all 220 units are served. This establishes a mechanism worth investigating, not a full factorial causal study. The next experiment could cross initial qualification with authority, vary escalation delays, and then introduce independent stochastic seed blocks and adaptive policy baselines.
+
+Evidence: [all nine raw exports](docs/experiments/2027-01-02_governance_authority/). Independent tests: 221 passing (three additions), Python 3.12.16, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, NumPy 2.3.5, Matplotlib 3.11.2. Evidence produced from unchanged simulator source at prior repo revision `d4eaba958e4ed5d8d452d76a95106620cba245c4` plus new configs, in a materialized checkout without Git metadata; manifest revision is therefore null. No change to dependency or simulator source. User's full 218-test baseline passed locally in 6.82 s; fresh 221-test workstation run pending.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -478,5 +495,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Added external API v1 with scoped quantity decisions, native-policy isolation, callback-driven paired experiment and exact action replay; 208 tests passed independently. |
 
 | 2026-12-31 | Added connected synthetic network generator and stepped scaling benchmark. Completed 18 repeated 50/200/1,000-site runs and one separate 1,000-site heap profile; documented raw evidence, 218 tests passed independently. |
+
+| 2027-01-02 | Workstation baseline 218 passed in 6.82 s. Added three-arm authority comparison, raw evidence and three regression tests (221 passing independently). |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

@@ -346,6 +346,29 @@ The synthetic deterministic comparison uses the same 44-day network, 220 units o
 The delay is illustrative, chosen to exercise service impact: an earlier central approval on day 22 also filled all demand in this fixture. This is one deterministic seed block, not evidence that delegated governance is generally superior; no confidence interval is reported. `require_matched_disruptions: true` verifies the paired outage schedule, and the runner always verifies matched demand. Action counts appear in CSV metrics, while `sourcing.jsonl` retains per-action time, actor, relationship, transition, decision/reason, orders placed as of the request, physical/order availability and final state. Checkpoint snapshots expose managed relationship state separately from native physical status.
 
 
+### Three-arm governance authority comparison
+
+```bash
+python -m scsim.experiment_config configs/experiments/governance_authority_comparison.yaml --output results/governance_authority
+```
+
+The three-arm experiment reuses the original centralized and delegated cases and adds a restricted local planner who may activate LA2 but cannot qualify it. All arms share the physical topology, initially unqualified reserve source, demand (220 units), outage (days 12–32), native replenishment policy, and scripted requests (local planner on day 13; procurement on day 28). Only local permissions and scenario names differ. The reserve is physically available in every arm. Matched demand and disruption fingerprints are required.
+
+| Metric | Centralized | Restricted (activate only) | Delegated (qualify + activate) |
+|---|---:|---:|---:|
+| First accepted activation day | 28 | 28 | 13 |
+| Units served | 210/220 | 210/220 | 220/220 |
+| Fill rate | 95.45% | 95.45% | 100% |
+| Unfulfilled units at horizon | 10 | 10 | 0 |
+| Time below 95% on-time fill target (days) | 2 | 2 | 0 |
+| Post-outage confirmation delay (days) | 4 | 4 | 2 |
+| Observed transport charges | 150 | 150 | 225 |
+| Local denied requests | 2 | 2 | 0 |
+
+In the restricted arm, qualification is unauthorized and activation fails its state prerequisite; the central arm denies both actions for authorization. In the delegated arm both local actions succeed, while later duplicate procurement actions are invalid transitions. Thus each arm has two accepted and two denied requests overall; audit reasons, actors, and timing distinguish them. Recovery uses daily arrival cohorts, immediate-delivery deadline, a 95% threshold, and two qualifying bins after the last outage ends. It is confirmation delay from day 32, not the interval from first service loss. Transport charges are independently observed order/dispatch charges, not total financial cost.
+
+An additional regression test shows that restricted activation succeeds on day 13 if the reserve is already qualified (220 units served), a mechanistic check for a future factorial experiment. The three-arm result is a **single deterministic synthetic contrast**, not a new empirical result or general claim that more authority is always better. The procurement request is scripted, not an implemented approval workflow. A 15-day difference in activation timing is illustrative; it should be varied in subsequent experiments. Raw exports: [governance comparison](docs/experiments/2027-01-02_governance_authority/).
+
 ## Independent resilience measurement
 
 Scenario runs now attach a passive observer to native customer arrival and completed-delivery callbacks and native transport order/dispatch callbacks before advancing the environment. It does not draw randomness, change procurement, or introduce simulation events. It reconciles observed admitted arrivals and deliveries with per-demand native counters, and observed transport orders/charges with native counters. SupplyNetPy itself is unmodified. The adapter is pinned to 0.5.1 and depends on its delivery and order-recording callbacks.
