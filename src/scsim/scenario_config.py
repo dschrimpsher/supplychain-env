@@ -12,6 +12,7 @@ import yaml
 import SupplyNetPy.Components as scm
 
 from scsim.disruption_models import realize, schedule_map, validate_models
+from scsim.visibility import validate_visibility
 from scsim.sourcing import SourcingController, validate_sourcing
 from scsim.resilience import CustomerLedger, make_report, measurement_settings
 from scsim.operations import validate_operations
@@ -31,7 +32,7 @@ class Scenario:
 
 def _validate(definition, network):
     fields(definition, ("schema_version", "name", "network", "simulation"),
-           "scenario", ("disruptions", "checkpoints", "disruption_models", "sourcing", "operations"))
+           "scenario", ("disruptions", "checkpoints", "disruption_models", "sourcing", "operations", "visibility"))
     if type(definition["schema_version"]) is not int or definition["schema_version"] != 1:
         raise ConfigError("Unsupported scenario schema_version; expected 1")
     for key in ("name", "network"):
@@ -81,6 +82,9 @@ def _validate(definition, network):
         validate_sourcing(definition["sourcing"], targets["link"], horizon)
     if "operations" in definition:
         validate_operations(definition["operations"], network)
+
+    if "visibility" in definition:
+        validate_visibility(definition["visibility"], network, definition.get("sourcing", {}))
 
     checkpoints = definition.get("checkpoints", {})
     if not isinstance(checkpoints, dict):

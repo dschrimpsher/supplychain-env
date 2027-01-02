@@ -6,6 +6,7 @@ import platform
 
 import SupplyNetPy.Components as scm
 
+from scsim.visibility import ActorView
 from scsim.delegation import validate_request as validate_delegation_request
 from scsim.config_validation import ConfigError, fields, number, validate_seed
 from scsim.resilience import make_report, measurement_settings
@@ -37,6 +38,7 @@ class SupplyChainEnv:
         validate_scenario(scenario)
         self._template = deepcopy(scenario)
         self._actor = actor
+        self._view = ActorView(scenario.definition["visibility"], actor) if "visibility" in scenario.definition else None
         self._horizon = scenario.definition["simulation"]["duration"]
         number(self._horizon, "simulation.duration", True)
         self._measurement = measurement_settings(measurement, self._horizon)
@@ -97,10 +99,11 @@ class SupplyChainEnv:
             "manual_nodes": operations.get("manual_nodes", []),
             "replenishment_authority": operations.get("authorities", {}).get(self.actor, {}),
             "sourcing_authority": sourcing.get("authorities", {}).get(self.actor, {}),
+            **({"visibility_mode": "actor_scoped", "visibility": self._view.scope} if self._view else {}),
         })
 
     def available_actions(self):
-        """Current authorization mask plus replenishment upper bounds."""
+        """Global feasibility mask or scoped authorization-only mask."""
         self._require_reset()
         if self.done:
             controller = self._network.get("sourcing_controller")
@@ -108,11 +111,19 @@ class SupplyChainEnv:
                     **({"approval": []} if controller and controller.has_approval_routes else {}),
                     **({"delegation": []} if controller and controller.delegation else {})}
         controller = self._network.get("sourcing_controller")
-        sourcing = controller.available_actions(self.actor) if controller else []
+        if self._view and controller:
+            sourcing = [{"link": link, "action": action}
+                        for link in sorted(controller.snapshot()["relationships"])
+                        for action in controller.effective_actions(self.actor, link)]
+        else:
+            sourcing = controller.available_actions(self.actor) if controller else []
         operations = self._scenario.definition.get("operations", {})
         scope = operations.get("authorities", {}).get(self.actor, {})
         replenish = []
         for key, grant in sorted(scope.items()):
+            if self._view:
+                replenish.append({"node": key, "max_quantity": grant["max_quantity"]})
+                continue
             node = self._network["nodes"][key]
             cap = min(grant["max_quantity"], max(0, node.inventory.capacity - node.position()))
             can_order = node.node_status == "active" and node.can_place_order() and cap > 0
@@ -138,18 +149,32 @@ class SupplyChainEnv:
         state.update(schema_version=1, horizon=self._horizon, done=self.done, actor=self.actor,
                      available_actions=self.available_actions(),
                      customer_service=self._network["customer_ledger"].live_metrics())
-        return deepcopy(state)
+        return self._view.project(state, self._network.get("sourcing_controller")) if self._view else deepcopy(state)
 
     def get_metrics(self):
-        """Live observed totals; full retrospective resilience at episode end only."""
+        """Global live totals, or explicitly granted live totals in scoped mode."""
         self._require_reset()
+        result = self._full_metrics()
+        if self._view:
+            if not self._view.customer_service:
+                result["live"] = {}
+            result["resilience"] = None
+        return result
+
+    def _full_metrics(self):
         live = self._network["customer_ledger"].live_metrics()
         return deepcopy({"time": self.time, "complete": self.done, "live": live,
                          "resilience": self._result if self.done else None})
 
     def get_audit(self):
-        """Copied external action attempts and sourcing controller audit (past only)."""
+        """Copied past audit; scoped actors see only their own actions/requests."""
         self._require_reset()
+        controller = self._network.get("sourcing_controller")
+        if self._view:
+            return self._view.audit(self._audit, controller)
+        return self._full_audit()
+
+    def _full_audit(self):
         controller = self._network.get("sourcing_controller")
         return {"external_actions": deepcopy(self._audit),
                 "sourcing_actions": controller.audit if controller else [],
@@ -269,6 +294,10 @@ class SupplyChainEnv:
             "customer_rejected_disrupted_units", "resilience_transport_order_cost")}
         self._batches.append({"start": start, "end": end, "requested_duration": duration,
                               "actions": deepcopy(actions)})
+        if self._view:
+            attempts = self._view.external_rows(attempts)
+            if not self._view.customer_service:
+                delta = {}
         return deepcopy({"start": start, "end": end, "elapsed": end - start,
                          "done": self.done, "actions": attempts, "delta": delta,
                          "observation": self.observe()})
@@ -306,8 +335,8 @@ class SupplyChainEnv:
             "seed": self._network["random_seed"], "measurement": self._measurement,
             "run_scripted_actions": self._run_scripted_actions,
             "realized_disruptions": self._network["scenario_disruptions"],
-            "decision_batches": self._batches, "audit": self.get_audit(),
-            "final_observation": self.observe(), "metrics": self.get_metrics(),
+            "decision_batches": self._batches, "audit": self._full_audit(),
+            "final_observation": self.observe(), "metrics": self._full_metrics(),
         })
 
 

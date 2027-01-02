@@ -459,6 +459,30 @@ python -m scsim.experiment_config configs/experiments/emergency_delegation_compa
 
 This comparison keeps network, outage days 12–32, offered demand, static authority, grant templates and sourcing requests identical. Local qualification and activation requests occur on days 13 and 14; procurement fallback occurs day 28. The emergency grant starts day 13 and expires day 32; the early-revocation arm revokes it at day 14 before the local activation request. A day-33 local deactivation request is denied in all arms; the emergency arm's already-authorized activation remains valid. The grant interval is chosen to coincide with this synthetic outage, but there is no automatic grant or revocation upon physical failure/recovery. An external manager could react to observed events; the fixture scripts it explicitly. This is one deterministic contrast, not empirical or general evidence of optimal delegation. Five additive experiment metrics count granted, revoked, expired, active and denied grant operations/instances. [Raw evidence](docs/experiments/2027-01-02_emergency_delegation/).
 
+### Actor-specific information visibility
+
+Scenarios without a `visibility` block retain the original global observation interface. An optional block defines **live informational access independently of authority**. Static network topology and baseline parameters remain public via `describe()`; dynamic node/link/demand fields are explicitly allowed per actor.
+
+```yaml
+visibility:
+  actors:
+    local_planner:
+      nodes:
+        F1: [inventory, inventory_position, status]
+        A1: [status]
+      links:
+        LA1: [orders_placed]
+      demands: {}
+      governance_links: [LA2]
+      customer_service: false
+```
+
+Each selected entity maps to an explicit list of snapshot field names (see `scsim.visibility.ENTITY_FIELDS`). An omitted entity/field is absent, not zero or inactive; an unlisted actor has an empty live scope. Unknown IDs/fields and duplicate permissions are validation errors. Facility snapshot aliases are empty in scoped mode, because they would otherwise disclose embedded lane data. Static facility topology remains public. `governance_links` allows the administrative state of selected managed relationships, not their physical status. Own sourcing counts, approval request statuses, and delegation instances involving the actor are available independently of physical fields. Global live customer/transport metrics and per-step global deltas require explicit `customer_service: true` (all-or-nothing aggregate access).
+
+In scoped mode the `available_actions` mask is **authorization only**: sourcing lists current permissions without checking relationship transition state, and replenishment lists the static authorized maximum without current headroom or orderability. Approval/delegation masks expose own permitted requests/management actions. Attempted actions are still checked against actual inventory, capacity, physical availability, authorization and state transitions. Own action acknowledgments retain reasons and administrative before/after states but omit native link availability, order counts and global sourcing sequence. The restricted `get_audit()` exposes own external/sourcing actions and related approval/delegation history, while `get_metrics()` excludes retrospective resilience even at completion. The evaluator-only `episode_record()` after completion and native experiment exports retain full audit and metrics, with the actual scoped final observation and replayable decisions.
+
+Visibility is a trusted simulation information model, not authentication or a formal noninterference guarantee. Public static topology/initial parameters, own action feedback, explicitly exposed counters, request IDs, and aggregate data (if granted) can permit inference about other nodes. This version does not model partial static topology, delays, observation noise, stale information, or a shared simultaneous multi-agent environment. Policies only receive the projected description/observation, not native objects. Independent tests exercise empty-scope outage indistinguishability, field validation, facility alias redaction, own governance history, aggregate opt-in, immutable copies, evaluator completeness and replay.
+
 ## Independent resilience measurement
 
 Scenario runs now attach a passive observer to native customer arrival and completed-delivery callbacks and native transport order/dispatch callbacks before advancing the environment. It does not draw randomness, change procurement, or introduce simulation events. It reconciles observed admitted arrivals and deliveries with per-demand native counters, and observed transport orders/charges with native counters. SupplyNetPy itself is unmodified. The adapter is pinned to 0.5.1 and depends on its delivery and order-recording callbacks.

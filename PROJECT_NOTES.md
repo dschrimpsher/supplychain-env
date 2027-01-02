@@ -5,7 +5,7 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2027-01-02
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 255 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds (2027-01-02); subsequent 37 new tests await workstation rerun.
+- Expanded suite: 269 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds (2027-01-02); subsequent 51 new tests await workstation rerun.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
 - YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Initial connected-network benchmarks through 1,000 sites complete. Next: improved action granularity/observability, empirical calibration, stochastic production and accounting.
@@ -420,6 +420,12 @@ Three matched 44-day arms: no grant, emergency grant day 13–32, early revocati
 
 Evidence: [nine exports](docs/experiments/2027-01-02_emergency_delegation/). Source materialized at prior revision `52c6356714eb9631a2ec9d689c43bcc34dbb6efc` plus new code/configs, without Git metadata (manifest revision null). Python 3.12.16, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, NumPy 2.3.5, Matplotlib 3.11.2. 255 independent tests passed (18 additions including parameterized cases), covering matching/export, exact expiry, explicit revocation, overlapping grants, renewal, base permission and physical isolation, actor spoofing, horizon, invalid config and external replay/reset. Workstation rerun pending. No backend change. Next: actor-specific visibility with an explicit information-access model, then factorial experiments over governance conditions with stochastic seeds and baseline policies.
 
+### Actor-specific live information (2027-01-02)
+
+Opt-in `visibility.actors` maps actor to node/link/demand field allowlists, administrative relationship IDs, and explicit global customer-service access. Missing grants and unlisted actors deny live data; no visibility block preserves global mode. Static topology and parameters public. Scoped masks expose only current authorization (no physical orderability, transition-state mask or headroom); actual execution checks remain unchanged. Facility aliases suppressed; own action feedback and relevant request/grant status visible, native link counters/availability removed from acknowledgements. Global live metrics/deltas opt-in, retrospective report and complete audit evaluator-only after episode completion. Scoped final observations and full evaluator record are replayable. No security/noninterference claim: static topology, own action outcomes, IDs and permitted aggregates can imply hidden state. Simultaneous multi-agent execution, delayed/noisy observations and private static topology remain open.
+
+269 independent tests passed (14 additions). Verified hidden upstream outage indistinguishability in empty-scope no-op observations and action masks, explicit grants, validation, facility alias and audit filtering, aggregate opt-in, replay and evaluator completeness. No modification to native backend or dependency. Workstation rerun pending. Next: matched factorial pilot crossing visibility with sourcing authority, holding policy and physical configuration fixed; empirical data validation separate.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -518,5 +524,7 @@ These are observations or open engineering questions, not established defects un
 | 2027-01-02 | Implemented event-driven approval and escalation routes, logged request statuses/latency and matched review comparison; 237 tests independently passed. |
 
 | 2027-01-02 | Added bounded emergency delegation/revocation, expiry and scoped audit; matched three governance arms, 255 tests passed independently. |
+
+| 2027-01-02 | Added opt-in actor-specific live information grants, scoped masks/audits and evaluator-only full metrics; 269 tests passed independently. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.
