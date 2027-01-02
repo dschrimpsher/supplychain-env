@@ -6,6 +6,7 @@ import platform
 
 import SupplyNetPy.Components as scm
 
+from scsim.delegation import validate_request as validate_delegation_request
 from scsim.config_validation import ConfigError, fields, number, validate_seed
 from scsim.resilience import make_report, measurement_settings
 from scsim.scenario_config import Scenario, build_scenario, load_scenario, snapshot, validate_scenario
@@ -76,6 +77,7 @@ class SupplyChainEnv:
             scenario.definition["simulation"]["seed"] = seed
         if not self._run_scripted_actions and "sourcing" in scenario.definition:
             scenario.definition["sourcing"].pop("actions", None)
+            scenario.definition["sourcing"].get("delegation", {}).pop("events", None)
         network = build_scenario(scenario)
         self._network, self._scenario = network, scenario
         self._audit, self._batches, self._result = [], [], None
@@ -103,7 +105,8 @@ class SupplyChainEnv:
         if self.done:
             controller = self._network.get("sourcing_controller")
             return {"sourcing": [], "replenish": [],
-                    **({"approval": []} if controller and controller.has_approval_routes else {})}
+                    **({"approval": []} if controller and controller.has_approval_routes else {}),
+                    **({"delegation": []} if controller and controller.delegation else {})}
         controller = self._network.get("sourcing_controller")
         sourcing = controller.available_actions(self.actor) if controller else []
         operations = self._scenario.definition.get("operations", {})
@@ -117,7 +120,9 @@ class SupplyChainEnv:
                               "can_order": bool(can_order)})
         return {"sourcing": sourcing, "replenish": replenish,
                 **({"approval": controller.approvals.available(self.actor)}
-                   if controller and controller.has_approval_routes else {})}
+                   if controller and controller.has_approval_routes else {}),
+                **({"delegation": controller.delegation.available(self.actor)}
+                   if controller and controller.delegation else {})}
 
     def observe(self):
         """Current state only; no root seed, future outage windows or RNG state."""
@@ -148,6 +153,7 @@ class SupplyChainEnv:
         controller = self._network.get("sourcing_controller")
         return {"external_actions": deepcopy(self._audit),
                 "sourcing_actions": controller.audit if controller else [],
+                **({"delegation_actions": controller.delegation.audit} if controller and controller.delegation else {}),
                 **({"approval_actions": controller.approvals.audit} if controller and
                    (controller.has_approval_routes or controller.approvals.audit) else {})}
 
@@ -167,6 +173,10 @@ class SupplyChainEnv:
                 _string(request["action"], "step.sourcing.action")
                 if saw_replenish:
                     raise ConfigError("step.actions: sourcing requests must precede replenishment")
+            elif kind == "delegation":
+                validate_delegation_request({k: v for k, v in request.items() if k != "type"})
+                if saw_replenish:
+                    raise ConfigError("step.actions: delegation requests must precede replenishment")
             elif kind == "replenish":
                 fields(request, ("type", "node", "quantity"), "step.replenish")
                 _string(request["node"], "step.replenish.node")
@@ -176,7 +186,7 @@ class SupplyChainEnv:
                 ordered_nodes.add(request["node"])
                 saw_replenish = True
             else:
-                raise ConfigError("step.action.type: expected sourcing, approval or replenish")
+                raise ConfigError("step.action.type: expected sourcing, approval, delegation or replenish")
         end = min(self._horizon, self.time + duration)
         if end <= self.time:
             raise ConfigError("step.duration: does not advance the simulation clock")
@@ -233,6 +243,10 @@ class SupplyChainEnv:
                         outcome = handler(self.actor, request["link"], request["action"])
                     else:
                         outcome = {"accepted": False, "reason": "unmanaged_relationship"}
+                elif request["type"] == "delegation":
+                    controller = self._network.get("sourcing_controller")
+                    outcome = (controller.delegation.apply(self.actor, request["grant"], request["operation"], request.get("duration"))
+                               if controller and controller.delegation else {"accepted": False, "reason": "no_delegation"})
                 else:
                     outcome = self._replenish(request)
                 row = {"sequence": len(self._audit) + 1, "time": start,

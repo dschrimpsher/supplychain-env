@@ -181,7 +181,7 @@ def build_scenario(scenario):
         configuration = scenario.definition["sourcing"]
         controller = SourcingController(network, configuration, scenario.definition["simulation"]["duration"])
         network["sourcing_controller"] = controller
-        controller.schedule(configuration.get("actions", []))
+        controller.schedule(configuration.get("actions", []), configuration.get("delegation", {}).get("events", []))
     return network
 
 
@@ -297,6 +297,8 @@ def main():
         "seed": result["scenario_seed"],
         "disruptions": result["scenario_disruptions"],
         "sourcing_audit": result["sourcing_audit"],
+        **({"delegation_audit": result["sourcing_controller"].delegation.audit}
+           if result.get("sourcing_controller") and result["sourcing_controller"].delegation is not None else {}),
         **({"approval_audit": result["sourcing_controller"].approvals.audit}
            if result.get("sourcing_controller") and
            (result["sourcing_controller"].has_approval_routes or result["sourcing_controller"].approvals.audit) else {}),

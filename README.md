@@ -415,7 +415,49 @@ Matched synthetic arms keep infrastructure, offer, outage, permissions and reque
 | Post-outage confirmation delay (days) | 4 | 2 | 10 |
 | Observed transport charges | 150 | 225 | 105 |
 
-An expedited or rejected route can both have short resolution time; do not equate resolution speed with acceptance. The eight additive experiment columns measure submissions, denied requests, escalations, pending, approved, rejected, execution-denied and mean resolved delay (excluding pending; blank when no request resolved). Older raw CSVs retain their original schemas. Raw results: [approval workflow comparison](docs/experiments/2027-01-02_approval_workflow/). This is one deterministic synthetic block, not empirical evidence; the selected delays and decisions are assumed. This version models fixed review paths, not stochastic approval policies, dynamic delegation, reviewer queue capacity, conditional escalation, cancellation, fees, or qualifying supplier criteria.
+An expedited or rejected route can both have short resolution time; do not equate resolution speed with acceptance. The eight additive experiment columns measure submissions, denied requests, escalations, pending, approved, rejected, execution-denied and mean resolved delay (excluding pending; blank when no request resolved). Older raw CSVs retain their original schemas. Raw results: [approval workflow comparison](docs/experiments/2027-01-02_approval_workflow/). This is one deterministic synthetic block, not empirical evidence; the selected delays and decisions are assumed. This version models fixed review paths, not stochastic approval policies, automatic delegation through review decisions, reviewer queue capacity, conditional escalation, cancellation, fees, or qualifying supplier criteria.
+
+### Temporary emergency delegation and revocation
+
+The optional `sourcing.delegation` block declares named, bounded grant templates and optionally scripted management events. A grantor must have the base authority for each delegable action; only the named grantor can grant or revoke the template, the grantee must be different, and no onward delegation of temporary authority is allowed.
+
+```yaml
+sourcing:
+  relationships: {LA2: unqualified}
+  authorities:
+    local_planner: {}
+    procurement: {LA2: [qualify, activate, deactivate, disqualify]}
+  delegation:
+    grants:
+      - id: emergency_source
+        grantor: procurement
+        grantee: local_planner
+        link: LA2
+        actions: [qualify, activate, deactivate]
+        max_duration: 20
+    events:
+      - {at: 13, actor: procurement, grant: emergency_source, operation: grant, duration: 19}
+      # Optional early revocation: {at: 14, actor: procurement, grant: emergency_source, operation: revoke}
+```
+
+The effective action permission is the union of the actor's base permission and currently valid grants. Grants are specific to a managed relationship, actor, finite positive duration and action list. Duplicate active instances of the same template are denied; renewal after expiry or revocation creates a fresh instance. Overlapping distinct grants are independent. Expiration is enforced on the half-open interval [granted_at, expires_at), including a paused decision at the exact expiry before the ordinary SimPy expiry audit event runs. At the exclusive horizon the expiry event itself is not executed; a grant expiring exactly there is logically expired, while a later expiry remains active as of the cutoff. Revocation/expiration does not undo accepted sourcing transitions or in-flight commitments. The physical supplier/link gate remains independent. Base authority is never revoked by this mechanism.
+
+Scripted delegation events precede ordinary sourcing/approval requests at equal timestamps, with source-list order preserved within each group; they are disabled together with sourcing scripts in the external controller unless `run_scripted_actions=True`. A grantor policy may instead submit `{"type": "delegation", "grant": "emergency_source", "operation": "grant", "duration": 19}` or `{"type": "delegation", "grant": "emergency_source", "operation": "revoke"}` through the same paused API. The actor cannot nominate another grantor or change the template. All governance requests must precede replenishment requests, and order within a batch matters. Current sourcing action masks include active delegated authority; a separate delegation mask lists management actions. The grant's expiry time is a known contractual boundary, not a prediction of when the physical disruption will end. Audit rows retain grant/expiry/revocation/denial and instance IDs; sourcing rows in delegation-enabled scenarios include base/delegated permission provenance and active grant instance IDs.
+
+```bash
+python -m scsim.experiment_config configs/experiments/emergency_delegation_comparison.yaml --output results/emergency_delegation
+```
+
+| Metric | No grant | Emergency grant | Early revocation |
+|---|---:|---:|---:|
+| First activation day | 28 | 14 | 28 |
+| Fulfilled units | 210/220 | 220/220 | 210/220 |
+| Unfulfilled units | 10 | 0 | 10 |
+| Time below target (days) | 2 | 0 | 2 |
+| Post-outage recovery confirmation (days) | 4 | 2 | 4 |
+| Observed transport charges | 150 | 225 | 150 |
+
+This comparison keeps network, outage days 12–32, offered demand, static authority, grant templates and sourcing requests identical. Local qualification and activation requests occur on days 13 and 14; procurement fallback occurs day 28. The emergency grant starts day 13 and expires day 32; the early-revocation arm revokes it at day 14 before the local activation request. A day-33 local deactivation request is denied in all arms; the emergency arm's already-authorized activation remains valid. The grant interval is chosen to coincide with this synthetic outage, but there is no automatic grant or revocation upon physical failure/recovery. An external manager could react to observed events; the fixture scripts it explicitly. This is one deterministic contrast, not empirical or general evidence of optimal delegation. Five additive experiment metrics count granted, revoked, expired, active and denied grant operations/instances. [Raw evidence](docs/experiments/2027-01-02_emergency_delegation/).
 
 ## Independent resilience measurement
 
@@ -535,7 +577,7 @@ Supported requests:
 {"type": "replenish", "node": "F1", "quantity": 30}
 ```
 
-Sourcing and approval requests must precede replenishment requests in a batch. The actor is fixed by the env constructor, not provided in a request. A sourcing action must satisfy the existing scoped permissions and relationship state machine. A replenishment request requires a manual site, explicit actor authority, allowed positive quantity, available inventory-position headroom, an active buyer, and eligible native suppliers (every required BOM material for a factory). Submissions use native `place_order` with its selection rule and native process-level rechecks. A submitted request is **not** a guarantee that a purchase was committed or fulfilled; check actual link counters in the resulting state. Specific route/quantity allocation, split orders, production scheduling, rate or monetary budgets, and dynamic physical topology are not yet implemented. A policy cannot use manual replenish requests to compete with native replenishment on uncontrolled sites.
+Sourcing, approval and delegation requests must precede replenishment requests in a batch. The actor is fixed by the env constructor, not provided in a request. A sourcing action must satisfy the existing scoped permissions and relationship state machine. A replenishment request requires a manual site, explicit actor authority, allowed positive quantity, available inventory-position headroom, an active buyer, and eligible native suppliers (every required BOM material for a factory). Submissions use native `place_order` with its selection rule and native process-level rechecks. A submitted request is **not** a guarantee that a purchase was committed or fulfilled; check actual link counters in the resulting state. Specific route/quantity allocation, split orders, production scheduling, rate or monetary budgets, and dynamic physical topology are not yet implemented. A policy cannot use manual replenish requests to compete with native replenishment on uncontrolled sites.
 
 Scripted sourcing requests in the scenario are disabled by default in the external controller so decisions are not duplicated. Explicitly set `run_scripted_actions=True` if a designed experiment includes a scripted authority/approval process alongside the external agent. The existing scenario CLI retains its scripted behavior. A scenario with manual nodes and no external actions is a no-replenishment control at those sites, not the autonomous baseline.
 

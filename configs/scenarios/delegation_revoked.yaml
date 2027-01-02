@@ -1,0 +1,72 @@
+schema_version: 1
+name: delegation_revoked
+network: ../alternative_sourcing.yaml
+simulation:
+  duration: 44
+  seed: 42
+checkpoints:
+  before: 12
+  request: 13
+  after_request: 14
+  during: 32
+  final: 44
+  after_activation: 15
+  after_expiry: 34
+disruptions:
+- target_type: node
+  target: A1
+  start: 12
+  duration: 20
+sourcing:
+  relationships:
+    LA2: unqualified
+  authorities:
+    procurement:
+      LA2:
+      - qualify
+      - activate
+      - deactivate
+      - disqualify
+    local_planner: {}
+  actions:
+  - at: 13
+    actor: local_planner
+    link: LA2
+    action: qualify
+  - at: 14
+    actor: local_planner
+    link: LA2
+    action: activate
+  - at: 28
+    actor: procurement
+    link: LA2
+    action: qualify
+  - at: 28
+    actor: procurement
+    link: LA2
+    action: activate
+  - at: 33
+    actor: local_planner
+    link: LA2
+    action: deactivate
+  delegation:
+    grants:
+    - id: emergency_source
+      grantor: procurement
+      grantee: local_planner
+      link: LA2
+      actions:
+      - qualify
+      - activate
+      - deactivate
+      max_duration: 20
+    events:
+    - at: 13
+      actor: procurement
+      grant: emergency_source
+      operation: grant
+      duration: 19
+    - at: 14
+      actor: procurement
+      grant: emergency_source
+      operation: revoke

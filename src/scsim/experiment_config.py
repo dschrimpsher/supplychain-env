@@ -33,6 +33,7 @@ METRICS = (
     "approval_submitted", "approval_request_denied", "approval_escalations",
     "approval_pending", "approval_approved", "approval_rejected",
     "approval_execution_denied", "approval_mean_resolved_delay",
+    "delegation_granted", "delegation_revoked", "delegation_expired", "delegation_active", "delegation_denied",
     "resilience_on_time_fill_pct", "resilience_matured_demand_units", "resilience_min_bin_fill_pct",
     "resilience_observed_time", "resilience_below_target_time", "resilience_deficit_pp_time",
     "resilience_outage_time", "resilience_target_outage_time", "resilience_recovery_time",
@@ -209,6 +210,9 @@ def _metrics(result):
     approvals = controller.approvals.snapshot() if controller else {}
     for key in ("submitted", "request_denied", "escalations", "pending", "approved", "rejected", "execution_denied", "mean_resolved_delay"):
         metrics[f"approval_{key}"] = approvals.get(key, None if key == "mean_resolved_delay" else 0)
+    delegation = controller.delegation.snapshot() if controller and controller.delegation else {}
+    for key in ("granted", "revoked", "expired", "active", "denied"):
+        metrics[f"delegation_{key}"] = delegation.get(key, 0)
     return {key: metrics[key] for key in METRICS}
 
 
@@ -340,6 +344,7 @@ def run_experiment(experiment, *, policy_factory=None, decision_interval=None,
             controller = result.get("sourcing_controller")
             sourcing_audits.append({"scenario": name, "seed": seed, "actions": result["sourcing_audit"],
                                     "final": controller.snapshot() if controller is not None else None,
+                                    **({"delegation_audit": controller.delegation.audit} if controller and controller.delegation else {}),
                                     **({"approval_audit": controller.approvals.audit} if controller and
                                        (controller.has_approval_routes or controller.approvals.audit) else {})})
             resilience_reports.append({"scenario": name, "seed": seed, **result["resilience"]})

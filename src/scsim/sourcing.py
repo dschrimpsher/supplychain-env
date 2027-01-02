@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 from scsim.approvals import ApprovalWorkflow, validate_routes
+from scsim.delegation import DelegationController, validate_delegation
 from scsim.config_validation import ConfigError, fields, number
 
 
@@ -21,7 +22,7 @@ def _text(value, context):
 
 def validate_sourcing(config, link_ids, horizon):
     """Validate the policy structure, not the eventual decisions' legality."""
-    fields(config, ("relationships", "authorities"), "sourcing", ("actions", "approval_routes"))
+    fields(config, ("relationships", "authorities"), "sourcing", ("actions", "approval_routes", "delegation"))
     relationships = config["relationships"]
     if not isinstance(relationships, dict) or not relationships:
         raise ConfigError("sourcing.relationships: expected nonempty mapping")
@@ -46,6 +47,8 @@ def validate_sourcing(config, link_ids, horizon):
             if len(set(actions)) != len(actions):
                 raise ConfigError("sourcing.authorities: duplicate action")
     validate_routes(config.get("approval_routes", []), authorities, relationships, TRANSITIONS)
+    if "delegation" in config:
+        validate_delegation(config["delegation"], authorities, relationships, TRANSITIONS, horizon)
     actions = config.get("actions", [])
     if not isinstance(actions, list):
         raise ConfigError("sourcing.actions: expected list")
@@ -81,6 +84,7 @@ class SourcingController:
         self._authorities = deepcopy(config["authorities"])
         self._audit = []
         self._physical = {}
+        self.delegation = DelegationController(self._env, horizon, config["delegation"]) if "delegation" in config else None
         self.approvals = ApprovalWorkflow(self._env, horizon, config.get("approval_routes", []), self.apply)
         self.has_approval_routes = bool(config.get("approval_routes"))
         for key in self._states:
@@ -107,7 +111,7 @@ class SourcingController:
             reason = "unmanaged_relationship"
         elif action not in TRANSITIONS:
             reason = "unknown_action"
-        elif action not in self._authorities.get(actor, {}).get(link, []):
+        elif action not in self.effective_actions(actor, link):
             reason = "not_authorized"
         elif before != TRANSITIONS[action][0]:
             reason = "invalid_transition"
@@ -128,8 +132,18 @@ class SourcingController:
             "physical_available": self._physical[link]() if link in self._physical else None,
             "can_take_order": native.can_take_order() if native is not None else None,
         }
+        if self.delegation is not None:
+            instances = self.delegation.active_instances(actor, link, action)
+            base = action in self._authorities.get(actor, {}).get(link, [])
+            row.update(authority_source="base" if base else "delegated" if instances else None,
+                       delegation_instances=instances)
         self._audit.append(row)
         return deepcopy(row)
+
+    def effective_actions(self, actor, link):
+        base = self._authorities.get(actor, {}).get(link, [])
+        delegated = self.delegation.actions(actor, link) if self.delegation else set()
+        return list(base) + sorted(delegated - set(base))
 
     def available_actions(self, actor):
         """Authorized transitions in the current state, independent of outages."""
@@ -137,7 +151,7 @@ class SourcingController:
             return []
         return [{"link": key, "action": action}
                 for key, state in sorted(self._states.items())
-                for action in self._authorities.get(actor, {}).get(key, [])
+                for action in self.effective_actions(actor, key)
                 if TRANSITIONS[action][0] == state]
 
     @property
@@ -154,6 +168,7 @@ class SourcingController:
             },
             "accepted_actions": sum(row["accepted"] for row in self._audit),
             "denied_actions": sum(not row["accepted"] for row in self._audit),
+            **({"delegation": self.delegation.snapshot()} if self.delegation is not None else {}),
             **({"approvals": self.approvals.snapshot()} if self.has_approval_routes or self.approvals.audit else {}),
         }
 
@@ -164,12 +179,15 @@ class SourcingController:
         return self.approvals.submit(actor, link, action)
 
     def _submit_script(self, row):
+        if "operation" in row:
+            self.delegation.apply(row["actor"], row["grant"], row["operation"], row.get("duration"))
+            return
         handler = self.request_approval if row.get("mode") == "approval" else self.apply
         handler(row["actor"], row["link"], row["action"])
 
-    def schedule(self, actions):
-        """Submit scripted requests in timestamp order, preserving list tie order."""
-        ordered = sorted(deepcopy(actions), key=lambda row: row["at"])
+    def schedule(self, actions, delegation_events=()):
+        """Merge scripts; grant/revoke events precede sourcing at equal times."""
+        ordered = sorted(deepcopy(list(delegation_events) + list(actions)), key=lambda row: row["at"])
         # Explicit time-zero requests precede native initialization.
         while ordered and ordered[0]["at"] == 0:
             row = ordered.pop(0)

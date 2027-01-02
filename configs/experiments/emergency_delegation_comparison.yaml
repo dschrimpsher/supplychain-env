@@ -1,0 +1,14 @@
+schema_version: 1
+name: emergency_delegation_comparison
+baseline: delegation_none
+seeds: [42]
+require_matched_disruptions: true
+resilience:
+  bin_width: 1
+  target_fill_pct: 95
+  recovery_bins: 2
+  service_deadline: 0
+scenarios:
+  - ../scenarios/delegation_none.yaml
+  - ../scenarios/delegation_emergency.yaml
+  - ../scenarios/delegation_revoked.yaml
