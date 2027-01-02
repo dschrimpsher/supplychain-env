@@ -1,0 +1,14 @@
+schema_version: 1
+name: approval_workflow_comparison
+baseline: approval_escalated
+seeds: [42]
+require_matched_disruptions: true
+resilience:
+  bin_width: 1
+  target_fill_pct: 95
+  recovery_bins: 2
+  service_deadline: 0
+scenarios:
+  - ../scenarios/approval_escalated.yaml
+  - ../scenarios/approval_expedited.yaml
+  - ../scenarios/approval_rejected.yaml

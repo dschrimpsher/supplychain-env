@@ -1,6 +1,7 @@
 """Buyer–supplier relationship authority, separate from physical availability."""
 from copy import deepcopy
 
+from scsim.approvals import ApprovalWorkflow, validate_routes
 from scsim.config_validation import ConfigError, fields, number
 
 
@@ -20,7 +21,7 @@ def _text(value, context):
 
 def validate_sourcing(config, link_ids, horizon):
     """Validate the policy structure, not the eventual decisions' legality."""
-    fields(config, ("relationships", "authorities"), "sourcing", ("actions",))
+    fields(config, ("relationships", "authorities"), "sourcing", ("actions", "approval_routes"))
     relationships = config["relationships"]
     if not isinstance(relationships, dict) or not relationships:
         raise ConfigError("sourcing.relationships: expected nonempty mapping")
@@ -44,11 +45,14 @@ def validate_sourcing(config, link_ids, horizon):
                 raise ConfigError("sourcing.authorities: expected action list")
             if len(set(actions)) != len(actions):
                 raise ConfigError("sourcing.authorities: duplicate action")
+    validate_routes(config.get("approval_routes", []), authorities, relationships, TRANSITIONS)
     actions = config.get("actions", [])
     if not isinstance(actions, list):
         raise ConfigError("sourcing.actions: expected list")
     for request in actions:
-        fields(request, ("at", "actor", "link", "action"), "sourcing.action")
+        fields(request, ("at", "actor", "link", "action"), "sourcing.action", ("mode",))
+        if request.get("mode", "direct") not in ("direct", "approval"):
+            raise ConfigError("sourcing.action.mode: expected direct or approval")
         number(request["at"], "sourcing.action.at")
         if request["at"] >= horizon:
             raise ConfigError("sourcing.action.at: must precede horizon")
@@ -77,6 +81,8 @@ class SourcingController:
         self._authorities = deepcopy(config["authorities"])
         self._audit = []
         self._physical = {}
+        self.approvals = ApprovalWorkflow(self._env, horizon, config.get("approval_routes", []), self.apply)
+        self.has_approval_routes = bool(config.get("approval_routes"))
         for key in self._states:
             link = network["links"][key]
             self._physical[key] = link.can_take_order
@@ -148,7 +154,18 @@ class SourcingController:
             },
             "accepted_actions": sum(row["accepted"] for row in self._audit),
             "denied_actions": sum(not row["accepted"] for row in self._audit),
+            **({"approvals": self.approvals.snapshot()} if self.has_approval_routes or self.approvals.audit else {}),
         }
+
+    def request_approval(self, actor, link, action):
+        """Submit a scoped approval request; acceptance means queued, not approved."""
+        for key, value in (("actor", actor), ("link", link), ("action", action)):
+            _text(value, f"approval.request.{key}")
+        return self.approvals.submit(actor, link, action)
+
+    def _submit_script(self, row):
+        handler = self.request_approval if row.get("mode") == "approval" else self.apply
+        handler(row["actor"], row["link"], row["action"])
 
     def schedule(self, actions):
         """Submit scripted requests in timestamp order, preserving list tie order."""
@@ -156,13 +173,13 @@ class SourcingController:
         # Explicit time-zero requests precede native initialization.
         while ordered and ordered[0]["at"] == 0:
             row = ordered.pop(0)
-            self.apply(row["actor"], row["link"], row["action"])
+            self._submit_script(row)
 
         def process():
             for row in ordered:
                 if row["at"] > self._env.now:
                     yield self._env.timeout(row["at"] - self._env.now)
-                self.apply(row["actor"], row["link"], row["action"])
+                self._submit_script(row)
 
         if ordered:
             self._env.process(process())

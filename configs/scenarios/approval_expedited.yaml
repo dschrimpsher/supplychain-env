@@ -1,0 +1,55 @@
+schema_version: 1
+name: approval_expedited
+network: ../alternative_sourcing.yaml
+simulation:
+  duration: 44
+  seed: 42
+checkpoints:
+  before: 12
+  request: 13
+  after_request: 14
+  during: 32
+  final: 44
+disruptions:
+- target_type: node
+  target: A1
+  start: 12
+  duration: 20
+sourcing:
+  relationships:
+    LA2: unqualified
+  authorities:
+    procurement:
+      LA2:
+      - qualify
+      - activate
+      - deactivate
+      - disqualify
+    local_planner: {}
+    regional_manager: {}
+  actions:
+  - at: 13
+    actor: local_planner
+    link: LA2
+    action: qualify
+    mode: approval
+  - at: 13
+    actor: local_planner
+    link: LA2
+    action: activate
+    mode: approval
+  approval_routes:
+  - requester: local_planner
+    link: LA2
+    action: qualify
+    stages:
+    - reviewer: procurement
+      delay: 1
+      decision: approve
+  - requester: local_planner
+    link: LA2
+    action: activate
+    stages:
+    - reviewer: procurement
+      delay: 1
+      decision: approve

@@ -5,7 +5,7 @@ Living engineering record for reproducing the testbed, explaining design choices
 ## Status — 2027-01-02
 
 - Four deterministic experiments implemented: basic inventory, two-material manufacturing, alternative sourcing, and controlled disruption/recovery.
-- Expanded suite: 221 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds before this extension (2027-01-02); new three-test rerun pending.
+- Expanded suite: 237 tests passed independently against published SupplyNetPy 0.5.1. Developer reported 218/218 passing on the workstation in 6.82 seconds (2027-01-02); subsequent 19 new tests await workstation rerun.
 - Seven pytest cases passed on the developer's Linux workstation against the installed SupplyNetPy 0.5.1 distribution and again after switching to an editable upstream-source checkout at tag `v0.5.1` (developer-reported).
 - No local modifications to SupplyNetPy have been required so far. Fork available for investigation and extensions.
 - YAML network and scenario loaders implemented; four scenario fixtures reproduce the disruption experiment. 13-site reference network implemented (23 links, four demand streams). Three-stage manufacturing and reserve component source implemented. Multi-SKU grouped facilities and component warehousing implemented. Seeded stochastic demand and transport streams implemented. Paired replication runner implemented and validated on 30 seed blocks. Recurring stochastic disruption models and explicit schedule replay implemented. Relationship-scoped qualification/activation and action authorization implemented. Independent customer arrival/delivery/transport observer, resilience metrics, cohort exports and recovery censoring implemented. External paused decision controller, manually controlled replenishment sites, scoped operational requests and callback-driven paired experiment/replay implemented. Initial connected-network benchmarks through 1,000 sites complete. Next: improved action granularity/observability, empirical calibration, stochastic production and accounting.
@@ -404,6 +404,14 @@ Matched demand and outage fingerprints. All arms have two accepted/two denied ac
 
 Evidence: [all nine raw exports](docs/experiments/2027-01-02_governance_authority/). Independent tests: 221 passing (three additions), Python 3.12.16, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, NumPy 2.3.5, Matplotlib 3.11.2. Evidence produced from unchanged simulator source at prior repo revision `d4eaba958e4ed5d8d452d76a95106620cba245c4` plus new configs, in a materialized checkout without Git metadata; manifest revision is therefore null. No change to dependency or simulator source. User's full 218-test baseline passed locally in 6.82 s; fresh 221-test workstation run pending.
 
+### Event-driven approval and escalation (2027-01-02)
+
+Added optional relationship/actor/action-scoped approval routes with sequential deterministic review stages and simulated delay. Intermediate stages escalate, final stage approves or rejects. A final approver must have the appropriate existing permission, and execution rechecks the sourcing transition. Separate request audit, per-request status, escalation counts, terminal latency and pending-at-horizon records. Routes cannot be chosen by a requester; no implicit authority transfer. Direct requests are unchanged. Scripted mode and external `type: approval` requests use the same implementation; fixed actor identity, duplicate pending checks, and replay preserved. No backend fork changes. Live observations expose current request states and eligible request types, not precomputed future review events. Role-specific visibility remains pending.
+
+Three-arm matched experiment: 44-day network, LA2 initially unqualified, A1 outage days 12–32, both local requests day 13, same authority and physical inputs. Expedited one-day approval enables LA2 at day 14 (220/220 units served), five-day escalation then ten-day approval enables LA2 at day 28 (210/220), one-day rejection leaves LA2 inactive (180/220). Mean resolved delays 1, 15, and 1 days respectively; post-outage recovery confirmation 2, 4, and 10 days; transport charges 225, 150, and 105. All demand and disruption fingerprints match. No stochastic or empirical interpretation. Requests for qualification and activation are distinct and submitted in order with identical stage delays; reversed order demonstrates execution denial for an invalid transition. Pending intervals crossing the exclusive horizon are right-censored and excluded from the completed-delay mean. Fixed reviewer decisions are illustrative, not endogenous learning or real approval policy validation.
+
+Evidence: [nine raw exports](docs/experiments/2027-01-02_approval_workflow/). Materialized source based on `d26b09ffd2c1c955128d0ccd9b0af8723bc4eaf9` plus approval implementation/configs; no Git metadata in execution directory, manifest revision null. Python 3.12.16, SupplyNetPy 0.5.1, SimPy 4.1.2, NetworkX 3.7, PyYAML 6.0.5, NumPy 2.3.5, Matplotlib 3.11.2. 237 independent tests passed (16 additions) including validation, comparison/export, duplicate/unauthorized requests, stale transition, horizon cutoff, external stepping, reset and exact replay. Workstation rerun pending. Future: dynamic emergency delegation and revocation, state-dependent approval policies, reviewer contention/queues, stochastic review timing, cancellation, criteria and costs, actor-specific observation, factorial design.
+
 ## 5. Known limitations and interpretation of metrics
 
 These are observations or open engineering questions, not established defects unless specifically confirmed.
@@ -449,7 +457,8 @@ These are observations or open engineering questions, not established defects un
 - [ ] Extend stochastic inputs to manufacturing/extraction times and partial capacity or conditional failure semantics.
 - [x] Implement a replication runner for paired scenarios and uncertainty summaries.
 - [x] Model pre-existing candidate supplier relationships with qualification/activation/deactivation and audited, scoped authorization; distinguish these from automatic failover.
-- [ ] Add dynamic physical topology, qualification criteria and approval workflows if research requires them.
+- [x] Add deterministic approval routes with delays and escalation.
+- [ ] Add dynamic physical topology, qualification criteria, and conditional/stochastic review if research requires them.
 - [x] Independent customer-service time-series, outage exposure, recovery confirmation/censoring, and transport-charge measurement.
 - [x] Paused external decision controller and replayable policy-driven experiment runs.
 - [ ] Extend time-series inventory/conservation metrics.
@@ -497,5 +506,7 @@ These are observations or open engineering questions, not established defects un
 | 2026-12-31 | Added connected synthetic network generator and stepped scaling benchmark. Completed 18 repeated 50/200/1,000-site runs and one separate 1,000-site heap profile; documented raw evidence, 218 tests passed independently. |
 
 | 2027-01-02 | Workstation baseline 218 passed in 6.82 s. Added three-arm authority comparison, raw evidence and three regression tests (221 passing independently). |
+
+| 2027-01-02 | Implemented event-driven approval and escalation routes, logged request statuses/latency and matched review comparison; 237 tests independently passed. |
 
 Maintenance: append dated entries as experiments are implemented and executed; record whether each result is proposed, manually reconciled, or verified by a passing test. Keep publication-sensitive research materials in a separate private location.

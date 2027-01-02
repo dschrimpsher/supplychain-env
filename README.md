@@ -328,7 +328,7 @@ Allowed transitions:
 
 Every action requires explicit authority for the actor, link and action. Unknown actor, unmanaged relationship, unauthorized action, or invalid state transition is refused and logged, not silently applied. Qualification is an administrative state (not an empirical supplier certification assessment). Links not listed in `relationships` retain their ordinary eligible behavior and cannot be changed by the controller. Managed links are still physically constructed; activation enables **new** orders only if the native route and source are operational. Native outage recovery cannot change qualification or activation. Deactivation prevents new orders but does not cancel previously accepted orders, production or in-transit shipments. Activation wakes the native buyer's replenishment policy; it does not force an order or change its quantity. The adapter wraps each managed native link's `can_take_order` method before event execution, with no changes to SupplyNetPy itself.
 
-Requests execute in time order, preserving YAML order for ties. Time-zero requests are applied before native simulation events. Later requests run as ordinary SimPy events; their relative ordering with other simultaneous native events follows SimPy scheduling, and checkpoints at the same timestamp describe the state before those events. Actor identities are trusted simulation inputs, not an authentication/security boundary. An external caller can submit an action at a paused simulation boundary using `network["sourcing_controller"].apply(actor, link, action)` after `build_scenario`. State and audit copies are available through `snapshot()` and `audit`. Direct manipulation of native objects by trusted Python code is outside this authority layer. The external observation/step/action API described below now uses this controller. Approval workflow delays, dynamic creation of new physical nodes/links, split purchasing, qualification criteria and external allocation of order quantities to particular routes are future work.
+Requests execute in time order, preserving YAML order for ties. Time-zero requests are applied before native simulation events. Later requests run as ordinary SimPy events; their relative ordering with other simultaneous native events follows SimPy scheduling, and checkpoints at the same timestamp describe the state before those events. Actor identities are trusted simulation inputs, not an authentication/security boundary. An external caller can submit an action at a paused simulation boundary using `network["sourcing_controller"].apply(actor, link, action)` after `build_scenario`. State and audit copies are available through `snapshot()` and `audit`. Direct manipulation of native objects by trusted Python code is outside this authority layer. The external observation/step/action API described below now uses this controller. Deterministic approval routes are described below. Dynamic creation of new physical nodes/links, split purchasing, qualification criteria and external allocation of order quantities to particular routes are future work.
 
 ```bash
 python -m scsim.experiment_config configs/experiments/sourcing_authority_paired.yaml --output results/sourcing_authority_paired
@@ -367,7 +367,55 @@ The three-arm experiment reuses the original centralized and delegated cases and
 
 In the restricted arm, qualification is unauthorized and activation fails its state prerequisite; the central arm denies both actions for authorization. In the delegated arm both local actions succeed, while later duplicate procurement actions are invalid transitions. Thus each arm has two accepted and two denied requests overall; audit reasons, actors, and timing distinguish them. Recovery uses daily arrival cohorts, immediate-delivery deadline, a 95% threshold, and two qualifying bins after the last outage ends. It is confirmation delay from day 32, not the interval from first service loss. Transport charges are independently observed order/dispatch charges, not total financial cost.
 
-An additional regression test shows that restricted activation succeeds on day 13 if the reserve is already qualified (220 units served), a mechanistic check for a future factorial experiment. The three-arm result is a **single deterministic synthetic contrast**, not a new empirical result or general claim that more authority is always better. The procurement request is scripted, not an implemented approval workflow. A 15-day difference in activation timing is illustrative; it should be varied in subsequent experiments. Raw exports: [governance comparison](docs/experiments/2027-01-02_governance_authority/).
+An additional regression test shows that restricted activation succeeds on day 13 if the reserve is already qualified (220 units served), a mechanistic check for a future factorial experiment. The three-arm result is a **single deterministic synthetic contrast**, not a new empirical result or general claim that more authority is always better. In this particular experiment the procurement request is scripted, not an approval workflow. A 15-day difference in activation timing is illustrative; it should be varied in subsequent experiments. Raw exports: [governance comparison](docs/experiments/2027-01-02_governance_authority/).
+
+### Approval delays and escalation
+
+An optional `sourcing.approval_routes` list defines the organizational route for a specific requester, managed relationship, and action. For example:
+
+```yaml
+sourcing:
+  relationships: {LA2: unqualified}
+  authorities:
+    local_planner: {}
+    regional_manager: {}
+    procurement: {LA2: [qualify, activate]}
+  approval_routes:
+    - requester: local_planner
+      link: LA2
+      action: qualify
+      stages:
+        - {reviewer: regional_manager, delay: 5, decision: escalate}
+        - {reviewer: procurement, delay: 10, decision: approve}
+  actions:
+    - {at: 13, actor: local_planner, link: LA2, action: qualify, mode: approval}
+```
+
+Each stage starts after the preceding stage finishes; delay uses simulated time, not wall time. Intermediate stages must escalate; the last stage approves or rejects. Reviewers and requesters must be declared actors, and a final approving reviewer must hold the relevant action permission. Zero-delay stages still execute as SimPy events, not synchronously. Same-time independent requests resolve in event scheduling order (the comparison deliberately submits qualification before activation with identical stage delays). A queued activation does not automatically wait for qualification: prerequisites and permissions are rechecked when applying the transition, and an out-of-order/stale transition can fail. An accepted approval submission means pending, not approved.
+
+External policy: specify `{"type": "approval", "link": "LA2", "action": "qualify"}` to `env.step`. The actor is fixed by the environment, cannot nominate reviewers, and cannot bypass authority by using the direct sourcing action. A policy with direct authority can still use it; routes are optional alternatives, not mandatory gates on an already-authorized action. `available_actions()["approval"]` (present where routes are configured) lists requestable routes and excludes duplicate pending requests of the same actor/link/action. Requests against absent routes are denied and audited. For scripted requests, `mode: approval` uses the same workflow; default `mode: direct` retains old behavior. The external controller disables scenario scripts by default, including scripted requests.
+
+Pending, approved, rejected, and execution-denied requests are separate statuses. An approved request changes relationship state through the normal sourcing controller using the final reviewer's authority, not the requester's. Physical outages continue to gate native orders independently. A request pending at the exclusive horizon remains pending; there is no artificial rejection or completion. Sourcing snapshots include approval records/counts; `get_audit()["approval_actions"]` and experiment `sourcing.jsonl` retain separate submitted, escalated, terminal and denied-request events, with final transition rows cross-referenced by sequence. Live available actions and snapshots contain no future realized stage events. The controller is still a trusted globally observable research interface, not security isolation or actor-specific information filtering.
+
+```bash
+python -m scsim.experiment_config configs/experiments/approval_workflow_comparison.yaml --output results/approval_workflow
+```
+
+Matched synthetic arms keep infrastructure, offer, outage, permissions and requests identical; only review routes vary. Two local requests are submitted on day 13.
+
+| Metric | Escalated (5+10 days) | Expedited (1 day) | Rejected (1 day) |
+|---|---:|---:|---:|
+| First activation day | 28 | 14 | None |
+| Fulfilled units | 210/220 | 220/220 | 180/220 |
+| Unfulfilled units | 10 | 0 | 40 |
+| Approval escalations | 2 | 0 | 0 |
+| Resolved requests | 2 | 2 | 2 |
+| Mean resolution delay (days) | 15 | 1 | 1 |
+| Days below target | 2 | 0 | 8 |
+| Post-outage confirmation delay (days) | 4 | 2 | 10 |
+| Observed transport charges | 150 | 225 | 105 |
+
+An expedited or rejected route can both have short resolution time; do not equate resolution speed with acceptance. The eight additive experiment columns measure submissions, denied requests, escalations, pending, approved, rejected, execution-denied and mean resolved delay (excluding pending; blank when no request resolved). Older raw CSVs retain their original schemas. Raw results: [approval workflow comparison](docs/experiments/2027-01-02_approval_workflow/). This is one deterministic synthetic block, not empirical evidence; the selected delays and decisions are assumed. This version models fixed review paths, not stochastic approval policies, dynamic delegation, reviewer queue capacity, conditional escalation, cancellation, fees, or qualifying supplier criteria.
 
 ## Independent resilience measurement
 
@@ -487,7 +535,7 @@ Supported requests:
 {"type": "replenish", "node": "F1", "quantity": 30}
 ```
 
-Sourcing requests must precede replenishment requests in a batch. The actor is fixed by the env constructor, not provided in a request. A sourcing action must satisfy the existing scoped permissions and relationship state machine. A replenishment request requires a manual site, explicit actor authority, allowed positive quantity, available inventory-position headroom, an active buyer, and eligible native suppliers (every required BOM material for a factory). Submissions use native `place_order` with its selection rule and native process-level rechecks. A submitted request is **not** a guarantee that a purchase was committed or fulfilled; check actual link counters in the resulting state. Specific route/quantity allocation, split orders, production scheduling, rate or monetary budgets, approval delays, and dynamic physical topology are not yet implemented. A policy cannot use manual replenish requests to compete with native replenishment on uncontrolled sites.
+Sourcing and approval requests must precede replenishment requests in a batch. The actor is fixed by the env constructor, not provided in a request. A sourcing action must satisfy the existing scoped permissions and relationship state machine. A replenishment request requires a manual site, explicit actor authority, allowed positive quantity, available inventory-position headroom, an active buyer, and eligible native suppliers (every required BOM material for a factory). Submissions use native `place_order` with its selection rule and native process-level rechecks. A submitted request is **not** a guarantee that a purchase was committed or fulfilled; check actual link counters in the resulting state. Specific route/quantity allocation, split orders, production scheduling, rate or monetary budgets, and dynamic physical topology are not yet implemented. A policy cannot use manual replenish requests to compete with native replenishment on uncontrolled sites.
 
 Scripted sourcing requests in the scenario are disabled by default in the external controller so decisions are not duplicated. Explicitly set `run_scripted_actions=True` if a designed experiment includes a scripted authority/approval process alongside the external agent. The existing scenario CLI retains its scripted behavior. A scenario with manual nodes and no external actions is a no-replenishment control at those sites, not the autonomous baseline.
 

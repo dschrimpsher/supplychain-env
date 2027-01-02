@@ -297,6 +297,9 @@ def main():
         "seed": result["scenario_seed"],
         "disruptions": result["scenario_disruptions"],
         "sourcing_audit": result["sourcing_audit"],
+        **({"approval_audit": result["sourcing_controller"].approvals.audit}
+           if result.get("sourcing_controller") and
+           (result["sourcing_controller"].has_approval_routes or result["sourcing_controller"].approvals.audit) else {}),
         "resilience": result["resilience"],
         "checkpoints": result["scenario_snapshots"],
     }, indent=2, allow_nan=False, default=lambda value: value.item()))

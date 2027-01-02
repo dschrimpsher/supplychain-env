@@ -101,7 +101,9 @@ class SupplyChainEnv:
         """Current authorization mask plus replenishment upper bounds."""
         self._require_reset()
         if self.done:
-            return {"sourcing": [], "replenish": []}
+            controller = self._network.get("sourcing_controller")
+            return {"sourcing": [], "replenish": [],
+                    **({"approval": []} if controller and controller.has_approval_routes else {})}
         controller = self._network.get("sourcing_controller")
         sourcing = controller.available_actions(self.actor) if controller else []
         operations = self._scenario.definition.get("operations", {})
@@ -113,7 +115,9 @@ class SupplyChainEnv:
             can_order = node.node_status == "active" and node.can_place_order() and cap > 0
             replenish.append({"node": key, "max_quantity": cap if can_order else 0,
                               "can_order": bool(can_order)})
-        return {"sourcing": sourcing, "replenish": replenish}
+        return {"sourcing": sourcing, "replenish": replenish,
+                **({"approval": controller.approvals.available(self.actor)}
+                   if controller and controller.has_approval_routes else {})}
 
     def observe(self):
         """Current state only; no root seed, future outage windows or RNG state."""
@@ -143,7 +147,9 @@ class SupplyChainEnv:
         self._require_reset()
         controller = self._network.get("sourcing_controller")
         return {"external_actions": deepcopy(self._audit),
-                "sourcing_actions": controller.audit if controller else []}
+                "sourcing_actions": controller.audit if controller else [],
+                **({"approval_actions": controller.approvals.audit} if controller and
+                   (controller.has_approval_routes or controller.approvals.audit) else {})}
 
     def _validate_batch(self, actions, duration):
         number(duration, "step.duration", True)
@@ -155,7 +161,7 @@ class SupplyChainEnv:
             if not isinstance(request, dict) or any(not isinstance(k, str) for k in request):
                 raise ConfigError("step.action: expected mapping")
             kind = request.get("type")
-            if kind == "sourcing":
+            if kind in ("sourcing", "approval"):
                 fields(request, ("type", "link", "action"), "step.sourcing")
                 _string(request["link"], "step.sourcing.link")
                 _string(request["action"], "step.sourcing.action")
@@ -170,7 +176,7 @@ class SupplyChainEnv:
                 ordered_nodes.add(request["node"])
                 saw_replenish = True
             else:
-                raise ConfigError("step.action.type: expected sourcing or replenish")
+                raise ConfigError("step.action.type: expected sourcing, approval or replenish")
         end = min(self._horizon, self.time + duration)
         if end <= self.time:
             raise ConfigError("step.duration: does not advance the simulation clock")
@@ -220,10 +226,13 @@ class SupplyChainEnv:
         # force reset rather than allowing subsequent control on corrupted state.
         try:
             for request in actions:
-                if request["type"] == "sourcing":
+                if request["type"] in ("sourcing", "approval"):
                     controller = self._network.get("sourcing_controller")
-                    outcome = (controller.apply(self.actor, request["link"], request["action"])
-                               if controller else {"accepted": False, "reason": "unmanaged_relationship"})
+                    if controller:
+                        handler = controller.request_approval if request["type"] == "approval" else controller.apply
+                        outcome = handler(self.actor, request["link"], request["action"])
+                    else:
+                        outcome = {"accepted": False, "reason": "unmanaged_relationship"}
                 else:
                     outcome = self._replenish(request)
                 row = {"sequence": len(self._audit) + 1, "time": start,
